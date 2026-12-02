@@ -1,5 +1,1129 @@
 <?xml version="1.0" encoding="utf-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom"><title>pydata: Huiming's learning notes</title><link href="/" rel="alternate"></link><link href="/feeds/all-en.atom.xml" rel="self"></link><id>/</id><updated>2026-10-10T00:00:00-05:00</updated><subtitle>Keep Looking, Don't Settle</subtitle><entry><title>开源大语言模型的长上下文注意力机制综述：从 Softmax Attention 到稀疏、压缩与线性记忆</title><link href="/pages/2026/10/10/kai-yuan-da-yu-yan-mo-xing-de-chang-shang-xia-wen-zhu-yi-li-ji-zhi-zong-shu-cong-softmax-attention-dao-xi-shu-ya-suo-yu-xian-xing-ji-yi/" rel="alternate"></link><published>2026-10-10T00:00:00-05:00</published><updated>2026-10-10T00:00:00-05:00</updated><author><name>Huiming Song</name></author><id>tag:None,2026-10-10:/pages/2026/10/10/kai-yuan-da-yu-yan-mo-xing-de-chang-shang-xia-wen-zhu-yi-li-ji-zhi-zong-shu-cong-softmax-attention-dao-xi-shu-ya-suo-yu-xian-xing-ji-yi/</id><summary type="html">&lt;p&gt;&lt;img alt="roadmap" src="/figures/20261010_survey_attention__taxonomy.svg"&gt;&lt;/p&gt;
+<feed xmlns="http://www.w3.org/2005/Atom"><title>pydata: Huiming's learning notes</title><link href="/" rel="alternate"></link><link href="/feeds/all-en.atom.xml" rel="self"></link><id>/</id><updated>2026-11-26T00:00:00-06:00</updated><subtitle>Keep Looking, Don't Settle</subtitle><entry><title>FlashAttention：从 Online Softmax 分块计算到 FlashAttention-4</title><link href="/pages/2026/11/26/flashattention-quan-jie-cong-online-softmax-fen-kuai-ji-suan-dao-blackwell-shang-de-flashattention-4/" rel="alternate"></link><published>2026-11-26T00:00:00-06:00</published><updated>2026-11-26T00:00:00-06:00</updated><author><name>Huiming Song</name></author><id>tag:None,2026-11-26:/pages/2026/11/26/flashattention-quan-jie-cong-online-softmax-fen-kuai-ji-suan-dao-blackwell-shang-de-flashattention-4/</id><summary type="html">&lt;p&gt;&lt;img alt="roadmap" src="/figures/20261126_flash_attention_roadmap.svg"&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;&lt;strong&gt;摘要.&lt;/strong&gt; Attention 是 Transformer 中唯一随序列长度 &lt;span class="math"&gt;\(N\)&lt;/span&gt; 平方增长的算子。标准实现把 &lt;span class="math"&gt;\(N\times N\)&lt;/span&gt; 的打分矩阵 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 与概率矩阵 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 写回 HBM，&lt;strong&gt;慢的不是计算 …&lt;/strong&gt;&lt;/p&gt;&lt;/blockquote&gt;&lt;script type='text/javascript'&gt;if (!document.getElementById('mathjaxscript_pelican_#%@#$@#')) {
+    var align = "center",
+        indent = "0em",
+        linebreak = "false";
+
+    if (false) {
+        align = (screen.width &lt; 768) ? "left" : align;
+        indent = (screen.width &lt; 768) ? "0em" : indent;
+        linebreak = (screen.width &lt; 768) ? 'true' : linebreak;
+    }
+
+    var mathjaxscript = document.createElement('script');
+    mathjaxscript.id = 'mathjaxscript_pelican_#%@#$@#';
+    mathjaxscript.type = 'text/javascript';
+    mathjaxscript.src = 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.3/latest.js?config=TeX-AMS-MML_HTMLorMML';
+
+    var configscript = document.createElement('script');
+    configscript.type = 'text/x-mathjax-config';
+    configscript[(window.opera ? "innerHTML" : "text")] =
+        "MathJax.Hub.Config({" +
+        "    config: ['MMLorHTML.js']," +
+        "    TeX: { extensions: ['AMSmath.js','AMSsymbols.js','noErrors.js','noUndefined.js','color.js'], equationNumbers: { autoNumber: 'none' } }," +
+        "    jax: ['input/TeX','input/MathML','output/HTML-CSS']," +
+        "    extensions: ['tex2jax.js','mml2jax.js','MathMenu.js','MathZoom.js']," +
+        "    displayAlign: '"+ align +"'," +
+        "    displayIndent: '"+ indent +"'," +
+        "    showMathMenu: true," +
+        "    messageStyle: 'normal'," +
+        "    tex2jax: { " +
+        "        inlineMath: [ ['\\\\(','\\\\)'] ], " +
+        "        displayMath: [ ['$$','$$'] ]," +
+        "        processEscapes: true," +
+        "        preview: 'TeX'," +
+        "    }, " +
+        "    'HTML-CSS': { " +
+        "        availableFonts: ['STIX', 'TeX']," +
+        "        preferredFont: 'STIX'," +
+        "        styles: { '.MathJax_Display, .MathJax .mo, .MathJax .mi, .MathJax .mn': {color: 'inherit ! important'} }," +
+        "        linebreaks: { automatic: "+ linebreak +", width: '90% container' }," +
+        "    }, " +
+        "}); " +
+        "if ('default' !== 'default') {" +
+            "MathJax.Hub.Register.StartupHook('HTML-CSS Jax Ready',function () {" +
+                "var VARIANT = MathJax.OutputJax['HTML-CSS'].FONTDATA.VARIANT;" +
+                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
+                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
+                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
+                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
+            "});" +
+            "MathJax.Hub.Register.StartupHook('SVG Jax Ready',function () {" +
+                "var VARIANT = MathJax.OutputJax.SVG.FONTDATA.VARIANT;" +
+                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
+                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
+                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
+                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
+            "});" +
+        "}";
+
+    (document.body || document.getElementsByTagName('head')[0]).appendChild(configscript);
+    (document.body || document.getElementsByTagName('head')[0]).appendChild(mathjaxscript);
+}
+&lt;/script&gt;</summary><content type="html">&lt;p&gt;&lt;img alt="roadmap" src="/figures/20261126_flash_attention_roadmap.svg"&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;&lt;strong&gt;摘要.&lt;/strong&gt; Attention 是 Transformer 中唯一随序列长度 &lt;span class="math"&gt;\(N\)&lt;/span&gt; 平方增长的算子。标准实现把 &lt;span class="math"&gt;\(N\times N\)&lt;/span&gt; 的打分矩阵 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 与概率矩阵 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 写回 HBM，&lt;strong&gt;慢的不是计算，而是搬运&lt;/strong&gt;。FlashAttention（FA）用 &lt;strong&gt;分块（tiling）+ online softmax + 反向重计算&lt;/strong&gt;，把整个 attention 融合进一个 kernel，结果与标准实现精确相等，额外显存从 &lt;span class="math"&gt;\(O(N^2)\)&lt;/span&gt; 降到 &lt;span class="math"&gt;\(O(N)\)&lt;/span&gt;。此后四代 FA 的演化有一条清晰主线：&lt;strong&gt;每一代都在回答“当前硬件上 attention 的瓶颈是什么”&lt;/strong&gt;——FA1（A100）解决 HBM 带宽；FA2 减少非 matmul FLOPs、改进并行划分；FA3（H100）利用 TMA/WGMMA 异步、warp 特化与 ping-pong 调度，让 softmax 与 GEMM 重叠，并支持 FP8；FA4（B200/GB200，2026）面对“tensor core 翻倍、exp 单元与共享内存带宽几乎不变”的非对称缩放，引入 TMEM、软件模拟指数、条件式 rescale 与 2-CTA MMA。本文用一套统一记号，先把分块计算的数学（递推、合并算子的结合律、IO 复杂度、因果块分类、反向的 &lt;span class="math"&gt;\(D_i\)&lt;/span&gt; 恒等式）完整推导一遍，再逐代分析工程设计背后的定量原因，最后讨论 Split-KV、Ring Attention 等推理/分布式扩展。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;hr&gt;
+&lt;h2&gt;目录&lt;/h2&gt;
+&lt;ol&gt;
+&lt;li&gt;引言&lt;/li&gt;
+&lt;li&gt;符号与预备知识&lt;/li&gt;
+&lt;li&gt;分块计算的数学：Online Softmax&lt;/li&gt;
+&lt;li&gt;反向传播：重计算换显存&lt;/li&gt;
+&lt;li&gt;FlashAttention-2：让 Tensor Core 吃饱&lt;/li&gt;
+&lt;li&gt;FlashAttention-3：为 Hopper 重写——异步与特化&lt;/li&gt;
+&lt;li&gt;FlashAttention-4：为 Blackwell 重写——非对称硬件缩放&lt;/li&gt;
+&lt;li&gt;推理与分布式：同一个合并算子的再利用&lt;/li&gt;
+&lt;li&gt;对比&lt;/li&gt;
+&lt;li&gt;讨论与展望&lt;/li&gt;
+&lt;li&gt;参考文献&lt;/li&gt;
+&lt;/ol&gt;
+&lt;hr&gt;
+&lt;h2&gt;1 引言&lt;/h2&gt;
+&lt;h3&gt;1.1 背景&lt;/h3&gt;
+&lt;p&gt;单头 attention 的计算是两次矩阵乘夹一次逐行 softmax：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+S=\frac{QK^\top}{\sqrt d}\in\mathbb R^{N\times N},\qquad
+P=\operatorname{softmax}_{\text{row}}(S),\qquad
+O=PV\in\mathbb R^{N\times d}.
+\tag{1.1}
+$$&lt;/div&gt;
+&lt;p&gt;
+FLOPs 是 &lt;span class="math"&gt;\(4N^2d\)&lt;/span&gt;，这部分由 tensor core 执行，效率很高。问题在于中间矩阵 &lt;span class="math"&gt;\(S,P\)&lt;/span&gt; 的大小是 &lt;span class="math"&gt;\(N^2\)&lt;/span&gt;，远大于输入输出的 &lt;span class="math"&gt;\(Nd\)&lt;/span&gt;（&lt;span class="math"&gt;\(d=64\sim128\)&lt;/span&gt;，&lt;span class="math"&gt;\(N\)&lt;/span&gt; 则是 &lt;span class="math"&gt;\(8\text{K}\sim1\text{M}\)&lt;/span&gt;）。朴素实现要把它们写回显存再读出来，softmax 本身又是逐元素操作，算术强度极低。于是 attention 变成了一个 &lt;strong&gt;memory-bound&lt;/strong&gt; 算子：GPU 大部分时间都在等 HBM。&lt;/p&gt;
+&lt;p&gt;FlashAttention [Dao et al., 2022] 的出发点是 &lt;strong&gt;IO 感知（IO-aware）&lt;/strong&gt;：既然慢在搬运，就重排计算顺序，让 &lt;span class="math"&gt;\(S\)&lt;/span&gt;、&lt;span class="math"&gt;\(P\)&lt;/span&gt; 永远不离开片上 SRAM。难点在于 softmax 需要整行的最大值和归一化分母，看起来没法分块。online softmax 解决了这个问题（第 3 节）。&lt;/p&gt;
+&lt;h3&gt;1.2 本文内容&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;统一记号&lt;/strong&gt;：第 2 节给出全文符号。所有分块公式都写成矩阵/块形式，便于对应 kernel 实现。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;完整推导&lt;/strong&gt;：online softmax 递推的归纳证明；合并算子 &lt;span class="math"&gt;\(\oplus\)&lt;/span&gt; 的结合律；FA1/FA2 两种循环顺序的 IO 复杂度；因果掩码的块分类；反向传播从 &lt;span class="math"&gt;\(\mathcal L\)&lt;/span&gt; 到 &lt;span class="math"&gt;\(W_{Q,K,V,O}\)&lt;/span&gt; 的完整链式法则与 &lt;span class="math"&gt;\(D_i=dO_i\cdot O_i\)&lt;/span&gt; 恒等式（第 3–4 节）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;定量的硬件分析&lt;/strong&gt;：用公开规格算出每代 GPU 上“exp 时间 / MMA 时间”和“所需共享内存算术强度”，解释 FA3 为什么要重叠 softmax，FA4 为什么要软件模拟 exp、为什么要 2-CTA MMA（第 6–7 节）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;数值验证&lt;/strong&gt;：用 LP 求出 &lt;span class="math"&gt;\(2^f\)&lt;/span&gt; 的 minimax 多项式，给出各阶误差曲线与 BF16 精度的对比（第 7.3 节）；用模拟展示条件 rescale 省掉的次数（第 7.4 节）。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;1.3 路线图&lt;/h3&gt;
+&lt;p&gt;图 1 和下表总结了四代 FA。&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;代际&lt;/th&gt;
+&lt;th&gt;硬件&lt;/th&gt;
+&lt;th&gt;当时的瓶颈&lt;/th&gt;
+&lt;th&gt;核心手段&lt;/th&gt;
+&lt;th&gt;效果&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;FA1 (2022)&lt;/td&gt;
+&lt;td&gt;A100&lt;/td&gt;
+&lt;td&gt;HBM 带宽（&lt;span class="math"&gt;\(N\times N\)&lt;/span&gt; 矩阵读写）&lt;/td&gt;
+&lt;td&gt;tiling + online softmax + 反向重计算&lt;/td&gt;
+&lt;td&gt;显存 &lt;span class="math"&gt;\(O(N)\)&lt;/span&gt;，IO &lt;span class="math"&gt;\(\Theta(N^2d^2/M)\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;FA2 (2023)&lt;/td&gt;
+&lt;td&gt;A100/H100&lt;/td&gt;
+&lt;td&gt;非 matmul FLOPs、并行度、warp 间通信&lt;/td&gt;
+&lt;td&gt;延迟归一化、Q 外层循环、序列维并行、split-Q&lt;/td&gt;
+&lt;td&gt;A100 上 50–73% 峰值&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;FA3 (2024)&lt;/td&gt;
+&lt;td&gt;H100&lt;/td&gt;
+&lt;td&gt;同步等待；softmax 与 GEMM 无法重叠&lt;/td&gt;
+&lt;td&gt;TMA/WGMMA 异步、warp 特化、ping-pong、FP8&lt;/td&gt;
+&lt;td&gt;FP16 ~740 TFLOPS（~75%）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;FA4 (2026)&lt;/td&gt;
+&lt;td&gt;B200/GB200&lt;/td&gt;
+&lt;td&gt;exp 单元与共享内存带宽跟不上 tensor core&lt;/td&gt;
+&lt;td&gt;TMEM、软件 exp、条件 rescale、2-CTA MMA&lt;/td&gt;
+&lt;td&gt;BF16 ~1600 TFLOPS（~71%）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;&lt;img alt="图 1. FlashAttention 四代演化：每一代的瓶颈、核心技术与效果。tensor core 吞吐增长最快，增长最慢的硬件单元决定下一代的瓶颈。" src="/figures/20261126_flash_attention_roadmap.svg"&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;2 符号与预备知识&lt;/h2&gt;
+&lt;h3&gt;2.1 符号约定&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;符号&lt;/th&gt;
+&lt;th&gt;含义&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(N\)&lt;/span&gt;, &lt;span class="math"&gt;\(d\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;序列长度；头维度&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(Q,K,V,O\in\mathbb R^{N\times d}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;单头的 query/key/value/输出，按行堆叠&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(S=QK^\top/\sqrt d\)&lt;/span&gt;, &lt;span class="math"&gt;\(P\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;打分矩阵；softmax 后的概率矩阵&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(B_r\)&lt;/span&gt;, &lt;span class="math"&gt;\(B_c\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;query 块（行块）大小；key/value 块（列块）大小&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(T_r=\lceil N/B_r\rceil\)&lt;/span&gt;, &lt;span class="math"&gt;\(T_c=\lceil N/B_c\rceil\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;行块数；列块数&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(Q_i,O_i\in\mathbb R^{B_r\times d}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;第 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 个 query 块与对应输出块&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(K_j,V_j\in\mathbb R^{B_c\times d}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;第 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 个 key/value 块&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(S_{ij}\in\mathbb R^{B_r\times B_c}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;块 &lt;span class="math"&gt;\((i,j)\)&lt;/span&gt; 的打分子矩阵 &lt;span class="math"&gt;\(Q_iK_j^\top/\sqrt d\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(m_i,\ell_i\in\mathbb R^{B_r}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;行块 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 的运行最大值、运行归一化分母&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(L_i=m_i+\log\ell_i\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;每行的 log-sum-exp（lse），前向存给反向用&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(\mathcal L\)&lt;/span&gt;；&lt;span class="math"&gt;\(dZ\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;标量损失；&lt;span class="math"&gt;\(dZ\equiv\partial\mathcal L/\partial Z\)&lt;/span&gt;，形状同 &lt;span class="math"&gt;\(Z\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(W_Q,W_K,W_V,W_O\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;本层可训练的投影矩阵（attention 算子本身无参数）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(D_i\in\mathbb R^{B_r}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;反向中的行和项 &lt;span class="math"&gt;\(D=\operatorname{rowsum}(dO\odot O)\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(M\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;每个 SM 的片上 SRAM 容量（按元素计）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(\alpha^{(j)}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;第 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 步的 rescale 因子 &lt;span class="math"&gt;\(e^{m^{(j-1)}-m^{(j)}}\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(\tau\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;FA4 条件 rescale 的阈值&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(\operatorname{diag}(x)\)&lt;/span&gt;, &lt;span class="math"&gt;\(\odot\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;由向量构成的对角矩阵；逐元素乘&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(\mathbf 1\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;全 1 列向量，&lt;span class="math"&gt;\(x\mathbf 1^\top\)&lt;/span&gt; 表示把列向量 &lt;span class="math"&gt;\(x\)&lt;/span&gt; 沿列广播&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;为了让块公式写得紧凑，向量与矩阵的“逐行”运算统一写成对角矩阵乘法。例如“每行乘 &lt;span class="math"&gt;\(\alpha_r\)&lt;/span&gt;”写作 &lt;span class="math"&gt;\(\operatorname{diag}(\alpha)\,O\)&lt;/span&gt;，“每行减 &lt;span class="math"&gt;\(m_r\)&lt;/span&gt;”写作 &lt;span class="math"&gt;\(S-m\mathbf 1^\top\)&lt;/span&gt;。&lt;/p&gt;
+&lt;h3&gt;2.2 标准实现的 IO 与显存&lt;/h3&gt;
+&lt;p&gt;朴素实现分三个 kernel（图 2b）：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;读 &lt;span class="math"&gt;\(Q,K\)&lt;/span&gt;，算 &lt;span class="math"&gt;\(S\)&lt;/span&gt;，写 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 到 HBM；&lt;/li&gt;
+&lt;li&gt;读 &lt;span class="math"&gt;\(S\)&lt;/span&gt;，按行 softmax，写 &lt;span class="math"&gt;\(P\)&lt;/span&gt;；&lt;/li&gt;
+&lt;li&gt;读 &lt;span class="math"&gt;\(P,V\)&lt;/span&gt;，算 &lt;span class="math"&gt;\(O\)&lt;/span&gt;，写 &lt;span class="math"&gt;\(O\)&lt;/span&gt;。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;HBM 访问量与额外显存为
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\text{IO}_{\text{std}}=\Theta(Nd+N^2),\qquad \text{Mem}_{\text{std}}=\Theta(N^2).
+\tag{2.1}
+$$&lt;/div&gt;
+&lt;p&gt;
+以 &lt;span class="math"&gt;\(N=8192\)&lt;/span&gt;、BF16 为例，一个头的 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 就有 &lt;span class="math"&gt;\(8192^2\times 2\,\text{B}=128\,\text{MB}\)&lt;/span&gt;。乘上 batch 与头数，显存很快就放不下；即使放得下，&lt;span class="math"&gt;\(S\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 各写一次读一次也远远慢于两次 matmul。&lt;/p&gt;
+&lt;h3&gt;2.3 GPU 存储层级与 roofline&lt;/h3&gt;
+&lt;p&gt;一个 kernel 的耗时下界由计算和访存中较慢的一方决定：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+t\ \ge\ \max\!\Big(\frac{\text{FLOPs}}{F},\ \frac{\text{Bytes}}{\beta}\Big),
+\qquad
+\mathcal I=\frac{\text{FLOPs}}{\text{Bytes}},
+\tag{2.2}
+$$&lt;/div&gt;
+&lt;p&gt;
+其中 &lt;span class="math"&gt;\(F\)&lt;/span&gt; 是峰值算力，&lt;span class="math"&gt;\(\beta\)&lt;/span&gt; 是带宽。算术强度 &lt;span class="math"&gt;\(\mathcal I&amp;lt;F/\beta\)&lt;/span&gt; 时，kernel 是 memory-bound。A100 的 &lt;span class="math"&gt;\(F/\beta\approx 312\ \text{TFLOPS}/2\ \text{TB/s}\approx 156\)&lt;/span&gt; FLOP/B，而 softmax 每读写一个元素只做几次运算，&lt;span class="math"&gt;\(\mathcal I\approx 1\)&lt;/span&gt;，比这个阈值低两个数量级。&lt;/p&gt;
+&lt;p&gt;GPU 的存储是分层的（图 2a）：寄存器与片上 SRAM（共享内存/L1）带宽高、容量小；HBM 容量大、带宽低。A100 每个 SM 有 192 KB 的 SRAM，108 个 SM 合计约 20 MB，聚合带宽约 19 TB/s，大约是 HBM（1.5–2.0 TB/s）的 10 倍。设计 FA 的原则只有一句话：&lt;strong&gt;让 &lt;span class="math"&gt;\(N\times N\)&lt;/span&gt; 的中间量只存在于 SRAM/寄存器，HBM 里只留 &lt;span class="math"&gt;\(O(Nd)\)&lt;/span&gt; 的输入输出&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 2. (a) A100 的存储层级；(b) 标准 attention 需要三个 kernel，\(S\)、\(P\) 经 HBM 中转（式 2.1）；(c) FlashAttention 在一个融合 kernel 里逐块计算，HBM 中只保留 \(O\) 与每行的 lse \(L\)。" src="/figures/20261126_flash_attention_memory_dataflow.svg"&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;3 分块计算的数学：Online Softmax&lt;/h2&gt;
+&lt;h3&gt;3.1 为什么 softmax 难分块&lt;/h3&gt;
+&lt;p&gt;数值稳定的 softmax 对一行 &lt;span class="math"&gt;\(s\in\mathbb R^N\)&lt;/span&gt; 计算
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+m=\max_k s_k,\qquad \ell=\sum_{k} e^{s_k-m},\qquad p_k=\frac{e^{s_k-m}}{\ell}.
+\tag{3.1}
+$$&lt;/div&gt;
+&lt;p&gt;
+减去 &lt;span class="math"&gt;\(m\)&lt;/span&gt; 是为了防止 &lt;span class="math"&gt;\(e^{s_k}\)&lt;/span&gt; 溢出。问题在于 &lt;span class="math"&gt;\(m\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(\ell\)&lt;/span&gt; 依赖整行。如果 key 是分块读入的，处理第 1 块时还不知道后面有没有更大的 &lt;span class="math"&gt;\(s_k\)&lt;/span&gt;，也就无法算出最终的 &lt;span class="math"&gt;\(p_k\)&lt;/span&gt;。&lt;/p&gt;
+&lt;p&gt;如果每处理一块就把已经算好的部分输出“改正”过来，就能边读边算。下面证明，这种改正只需要乘一个标量。&lt;/p&gt;
+&lt;h3&gt;3.2 分块记号&lt;/h3&gt;
+&lt;p&gt;把 &lt;span class="math"&gt;\(Q\)&lt;/span&gt; 按行切成 &lt;span class="math"&gt;\(T_r\)&lt;/span&gt; 块，把 &lt;span class="math"&gt;\(K,V\)&lt;/span&gt; 按行切成 &lt;span class="math"&gt;\(T_c\)&lt;/span&gt; 块（图 3）：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+Q=\begin{bmatrix}Q_1\\ \vdots\\ Q_{T_r}\end{bmatrix},\quad
+K=\begin{bmatrix}K_1\\ \vdots\\ K_{T_c}\end{bmatrix},\quad
+V=\begin{bmatrix}V_1\\ \vdots\\ V_{T_c}\end{bmatrix},\qquad
+Q_i\in\mathbb R^{B_r\times d},\ K_j,V_j\in\mathbb R^{B_c\times d}.
+\tag{3.2}
+$$&lt;/div&gt;
+&lt;p&gt;
+打分矩阵相应地切成 &lt;span class="math"&gt;\(T_r\times T_c\)&lt;/span&gt; 个子块：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+S=\begin{bmatrix}S_{11}&amp;amp;\cdots&amp;amp;S_{1T_c}\\ \vdots&amp;amp;\ddots&amp;amp;\vdots\\ S_{T_r1}&amp;amp;\cdots&amp;amp;S_{T_rT_c}\end{bmatrix},
+\qquad S_{ij}=\frac{Q_iK_j^\top}{\sqrt d}\in\mathbb R^{B_r\times B_c}.
+\tag{3.3}
+$$&lt;/div&gt;
+&lt;p&gt;
+输出的第 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 个行块只依赖 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 的第 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 行块：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+O_i=\operatorname{softmax}\big([S_{i1},\dots,S_{iT_c}]\big)\begin{bmatrix}V_1\\ \vdots\\ V_{T_c}\end{bmatrix}
+=\operatorname{diag}(\ell_i)^{-1}\sum_{j=1}^{T_c}\exp\!\big(S_{ij}-m_i\mathbf 1^\top\big)V_j,
+\tag{3.4}
+$$&lt;/div&gt;
+&lt;p&gt;
+其中 &lt;span class="math"&gt;\(m_i=\max_j\operatorname{rowmax}(S_{ij})\)&lt;/span&gt;，&lt;span class="math"&gt;\(\ell_i=\sum_j\operatorname{rowsum}\big(\exp(S_{ij}-m_i\mathbf 1^\top)\big)\)&lt;/span&gt;。式 (3.4) 说明：&lt;strong&gt;只要 &lt;span class="math"&gt;\(m_i\)&lt;/span&gt; 已知，&lt;span class="math"&gt;\(O_i\)&lt;/span&gt; 就是 &lt;span class="math"&gt;\(T_c\)&lt;/span&gt; 个块贡献的简单求和&lt;/strong&gt;。剩下的问题是 &lt;span class="math"&gt;\(m_i\)&lt;/span&gt; 要到最后才知道。&lt;/p&gt;
+&lt;p&gt;FA1 中块大小由 SRAM 容量决定。SRAM 要同时放下 &lt;span class="math"&gt;\(Q_i,K_j,V_j,O_i\)&lt;/span&gt; 这四个 &lt;span class="math"&gt;\(B\times d\)&lt;/span&gt; 的块，于是取
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+B_c=\Big\lceil\frac{M}{4d}\Big\rceil,\qquad B_r=\min\Big(\Big\lceil\frac{M}{4d}\Big\rceil,\ d\Big).
+\tag{3.5}
+$$&lt;/div&gt;
+&lt;p&gt;
+FA2 之后的实现会按硬件调优 &lt;span class="math"&gt;\(B_r,B_c\)&lt;/span&gt;（常见 &lt;span class="math"&gt;\(128\times128\)&lt;/span&gt; 或 &lt;span class="math"&gt;\(128\times 64\)&lt;/span&gt;），但量级仍是 &lt;span class="math"&gt;\(\Theta(M/d)\)&lt;/span&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 3. 分块记号（式 3.2–3.4）。\(S\) 被切成 \(T_r\times T_c\) 个 \(B_r\times B_c\) 的子块；计算 \(O_i\) 只需要遍历第 \(i\) 个行块，每次只加载 \(K_j,V_j\)，子块 \(S_{ij}\) 在片上生成并立刻消费。" src="/figures/20261126_flash_attention_tiling.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;3.3 Online softmax 递推&lt;/h3&gt;
+&lt;p&gt;固定行块 &lt;span class="math"&gt;\(i\)&lt;/span&gt;（省略下标 &lt;span class="math"&gt;\(i\)&lt;/span&gt;），按 &lt;span class="math"&gt;\(j=1,\dots,T_c\)&lt;/span&gt; 依次处理列块，维护三个量：运行最大值 &lt;span class="math"&gt;\(m^{(j)}\in\mathbb R^{B_r}\)&lt;/span&gt;、运行分母 &lt;span class="math"&gt;\(\ell^{(j)}\in\mathbb R^{B_r}\)&lt;/span&gt;、&lt;strong&gt;未归一化&lt;/strong&gt;的输出累加器 &lt;span class="math"&gt;\(\tilde O^{(j)}\in\mathbb R^{B_r\times d}\)&lt;/span&gt;。初值 &lt;span class="math"&gt;\(m^{(0)}=-\infty,\ \ell^{(0)}=0,\ \tilde O^{(0)}=0\)&lt;/span&gt;。第 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 步：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\begin{aligned}
+m^{(j)}&amp;amp;=\max\!\big(m^{(j-1)},\ \operatorname{rowmax}(S_{j})\big),\\
+\tilde P_{j}&amp;amp;=\exp\!\big(S_{j}-m^{(j)}\mathbf 1^\top\big)\in\mathbb R^{B_r\times B_c},\\
+\alpha^{(j)}&amp;amp;=\exp\!\big(m^{(j-1)}-m^{(j)}\big)\in(0,1]^{B_r},\\
+\ell^{(j)}&amp;amp;=\alpha^{(j)}\odot\ell^{(j-1)}+\operatorname{rowsum}(\tilde P_{j}),\\
+\tilde O^{(j)}&amp;amp;=\operatorname{diag}(\alpha^{(j)})\,\tilde O^{(j-1)}+\tilde P_{j}V_{j}.
+\end{aligned}
+\tag{3.6}
+$$&lt;/div&gt;
+&lt;p&gt;
+最后一步归一化：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+O=\operatorname{diag}\big(\ell^{(T_c)}\big)^{-1}\tilde O^{(T_c)},\qquad L=m^{(T_c)}+\log\ell^{(T_c)}.
+\tag{3.7}
+$$&lt;/div&gt;
+&lt;p&gt;&lt;strong&gt;正确性（归纳法）&lt;/strong&gt;。断言对每个 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 和每行 &lt;span class="math"&gt;\(r\)&lt;/span&gt;：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\ell^{(j)}_r=\sum_{k\le j}\sum_{c}e^{(S_k)_{rc}-m^{(j)}_r},\qquad
+\tilde O^{(j)}_{r,:}=\sum_{k\le j}\sum_{c}e^{(S_k)_{rc}-m^{(j)}_r}\,(V_k)_{c,:}.
+\tag{3.8}
+$$&lt;/div&gt;
+&lt;p&gt;
+&lt;span class="math"&gt;\(j=0\)&lt;/span&gt; 时两边都为 0。设 &lt;span class="math"&gt;\(j-1\)&lt;/span&gt; 时成立，则
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\alpha^{(j)}_r\,\ell^{(j-1)}_r
+=e^{m^{(j-1)}_r-m^{(j)}_r}\sum_{k&amp;lt;j}\sum_c e^{(S_k)_{rc}-m^{(j-1)}_r}
+=\sum_{k&amp;lt;j}\sum_c e^{(S_k)_{rc}-m^{(j)}_r}.
+\tag{3.9}
+$$&lt;/div&gt;
+&lt;p&gt;
+也就是说，乘 &lt;span class="math"&gt;\(\alpha^{(j)}\)&lt;/span&gt; 恰好把旧的参考最大值 &lt;span class="math"&gt;\(m^{(j-1)}\)&lt;/span&gt; 换成新的 &lt;span class="math"&gt;\(m^{(j)}\)&lt;/span&gt;。再加上第 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 块的贡献 &lt;span class="math"&gt;\(\operatorname{rowsum}(\tilde P_j)\)&lt;/span&gt;，就得到式 (3.8) 在 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 时成立。&lt;span class="math"&gt;\(\tilde O\)&lt;/span&gt; 同理。取 &lt;span class="math"&gt;\(j=T_c\)&lt;/span&gt;，&lt;span class="math"&gt;\(m^{(T_c)}=m\)&lt;/span&gt; 就是整行最大值，式 (3.7) 与式 (3.4) 完全一致。&lt;strong&gt;结果是精确的，不是近似&lt;/strong&gt;，与标准实现只差浮点舍入。&lt;/p&gt;
+&lt;p&gt;两点观察：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;因为 &lt;span class="math"&gt;\(m^{(j)}\ge m^{(j-1)}\)&lt;/span&gt;，所以 &lt;span class="math"&gt;\(\alpha^{(j)}\le 1\)&lt;/span&gt;，且所有 &lt;span class="math"&gt;\(\tilde P_j\)&lt;/span&gt; 的元素都 &lt;span class="math"&gt;\(\le1\)&lt;/span&gt;，不会溢出。&lt;/li&gt;
+&lt;li&gt;式 (3.8) 中的参考值 &lt;span class="math"&gt;\(m^{(j)}\)&lt;/span&gt; 其实可以换成任意不小于“当前最大值减去一个安全余量”的数，最终 &lt;span class="math"&gt;\(\tilde O/\ell\)&lt;/span&gt; 里 &lt;span class="math"&gt;\(e^{-m}\)&lt;/span&gt; 会约掉。FA4 的条件 rescale（第 7.4 节）正是利用了这一点。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;&lt;img alt="图 4. Online softmax（式 3.6）。(a) 一行 logit 被分成 4 个块依次处理，红线是运行最大值 \(m^{(j)}\)，只在块 1 和块 4 增大；(b) 每一步只携带 \((m,\ell,\tilde O)\)，最大值变化时用 \(\alpha_j=e^{m^{(j-1)}-m^{(j)}}\) 重新缩放旧值。右侧是递推式、归纳不变量和合并算子（式 3.10）。" src="/figures/20261126_flash_attention_online_softmax.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;3.4 合并算子与结合律&lt;/h3&gt;
+&lt;p&gt;把一段 key 上的部分结果记为状态 &lt;span class="math"&gt;\(\sigma=(m,\ell,\tilde O)\)&lt;/span&gt;。对两段不相交的 key 集合 &lt;span class="math"&gt;\(\mathcal A,\mathcal B\)&lt;/span&gt; 的状态定义合并：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\sigma_{\mathcal A}\oplus\sigma_{\mathcal B}=
+\Big(m,\ \ e^{m_{\mathcal A}-m}\ell_{\mathcal A}+e^{m_{\mathcal B}-m}\ell_{\mathcal B},\ \
+e^{m_{\mathcal A}-m}\tilde O_{\mathcal A}+e^{m_{\mathcal B}-m}\tilde O_{\mathcal B}\Big),
+\qquad m=\max(m_{\mathcal A},m_{\mathcal B}).
+\tag{3.10}
+$$&lt;/div&gt;
+&lt;p&gt;
+由式 (3.8)，每个状态都满足 &lt;span class="math"&gt;\(\ell=\sum_{k}e^{s_k-m}\)&lt;/span&gt;、&lt;span class="math"&gt;\(\tilde O=\sum_k e^{s_k-m}v_k\)&lt;/span&gt;。所以 &lt;span class="math"&gt;\(\oplus\)&lt;/span&gt; 的结果就是在 &lt;span class="math"&gt;\(\mathcal A\cup\mathcal B\)&lt;/span&gt; 上直接计算的状态。由此立即得到：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;结合律&lt;/strong&gt;：&lt;span class="math"&gt;\((\sigma_1\oplus\sigma_2)\oplus\sigma_3=\sigma_1\oplus(\sigma_2\oplus\sigma_3)\)&lt;/span&gt;，两边都等于 &lt;span class="math"&gt;\(\mathcal A_1\cup\mathcal A_2\cup\mathcal A_3\)&lt;/span&gt; 上的状态；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;交换律&lt;/strong&gt;：&lt;span class="math"&gt;\(\sigma_1\oplus\sigma_2=\sigma_2\oplus\sigma_1\)&lt;/span&gt;；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;单位元&lt;/strong&gt;：&lt;span class="math"&gt;\((-\infty,0,0)\)&lt;/span&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;所以 &lt;span class="math"&gt;\((m,\ell,\tilde O)\)&lt;/span&gt; 构成一个&lt;strong&gt;交换幺半群&lt;/strong&gt;，式 (3.6) 只是“逐块左折叠”这一种求值顺序。任何切分方式、任何归约树都给出相同结果（在浮点误差内）。第 8 节的 Split-KV、Ring Attention 都直接依赖这一点。&lt;/p&gt;
+&lt;p&gt;等价地，也可以用 &lt;span class="math"&gt;\((O,L)\)&lt;/span&gt;（归一化输出 + lse）表示状态，合并写成
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+O=\frac{e^{L_{\mathcal A}}O_{\mathcal A}+e^{L_{\mathcal B}}O_{\mathcal B}}{e^{L_{\mathcal A}}+e^{L_{\mathcal B}}},\qquad
+L=\log\!\big(e^{L_{\mathcal A}}+e^{L_{\mathcal B}}\big).
+\tag{3.11}
+$$&lt;/div&gt;
+&lt;p&gt;
+跨 kernel、跨 GPU 传递时通常用这种形式，因为它只多存一个标量。&lt;/p&gt;
+&lt;h3&gt;3.5 前向算法&lt;/h3&gt;
+&lt;p&gt;FA2 及之后的前向（外层 Q、内层 K/V，第 5.2 节解释原因）：&lt;/p&gt;
+&lt;pre&gt;&lt;code&gt;# 每个 (batch, head, i) 一个 thread block（CTA），互相独立
+load Q_i  (B_r × d) → SRAM
+m = -inf, ℓ = 0, Õ = 0                      # 寄存器（FA4 中 Õ 放在 TMEM）
+for j in 1 .. T_c:                          # causal 时只到对角块（式 3.15）
+    load K_j, V_j  (B_c × d) → SRAM
+    S     = Q_i K_j^T / sqrt(d)             # tensor core, B_r × B_c
+    m_new = max(m, rowmax(S))
+    P̃     = exp(S - m_new)                  # 逐元素，MUFU
+    α     = exp(m - m_new)
+    ℓ     = α * ℓ + rowsum(P̃)
+    Õ     = diag(α) Õ + P̃ V_j               # tensor core
+    m     = m_new
+O_i = diag(ℓ)^{-1} Õ                        # 只在最后归一化一次
+L_i = m + log(ℓ)
+store O_i, L_i → HBM
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;HBM 里只有 &lt;span class="math"&gt;\(Q,K,V,O\)&lt;/span&gt; 和长度为 &lt;span class="math"&gt;\(N\)&lt;/span&gt; 的 &lt;span class="math"&gt;\(L\)&lt;/span&gt;，额外显存为 &lt;span class="math"&gt;\(O(N)\)&lt;/span&gt;。&lt;/p&gt;
+&lt;h3&gt;3.6 IO 复杂度&lt;/h3&gt;
+&lt;p&gt;&lt;strong&gt;FA1 的循环顺序&lt;/strong&gt;（外层 &lt;span class="math"&gt;\(j\)&lt;/span&gt;，内层 &lt;span class="math"&gt;\(i\)&lt;/span&gt;）：&lt;span class="math"&gt;\(K_j,V_j\)&lt;/span&gt; 只读一次；但每个 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 都要把所有 &lt;span class="math"&gt;\(Q_i,O_i,m_i,\ell_i\)&lt;/span&gt; 从 HBM 读进来、更新后写回，共 &lt;span class="math"&gt;\(T_c\)&lt;/span&gt; 遍：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\text{IO}_{\text{FA1}}=\Theta\big(Nd+T_c\cdot Nd\big)=\Theta\!\Big(\frac{N^2d}{B_c}\Big)=\Theta\!\Big(\frac{N^2d^2}{M}\Big).
+\tag{3.12}
+$$&lt;/div&gt;
+&lt;p&gt;
+&lt;strong&gt;FA2 的循环顺序&lt;/strong&gt;（外层 &lt;span class="math"&gt;\(i\)&lt;/span&gt;，内层 &lt;span class="math"&gt;\(j\)&lt;/span&gt;）：&lt;span class="math"&gt;\(Q_i,O_i\)&lt;/span&gt; 各读写一次，&lt;span class="math"&gt;\(K,V\)&lt;/span&gt; 被读 &lt;span class="math"&gt;\(T_r\)&lt;/span&gt; 遍：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\text{IO}_{\text{FA2}}=\Theta\big(Nd+T_r\cdot Nd\big)=\Theta\!\Big(\frac{N^2d}{B_r}\Big)=\Theta\!\Big(\frac{N^2d^2}{M}\Big).
+\tag{3.13}
+$$&lt;/div&gt;
+&lt;p&gt;
+两者同阶。与式 (2.1) 相比，比值为
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\frac{\text{IO}_{\text{FA}}}{\text{IO}_{\text{std}}}\approx\frac{N^2d^2/M}{N^2}=\frac{d^2}{M}.
+\tag{3.14}
+$$&lt;/div&gt;
+&lt;p&gt;
+&lt;span class="math"&gt;\(d=128\)&lt;/span&gt;、&lt;span class="math"&gt;\(M\approx 100\,\text{KB}\)&lt;/span&gt;（约 &lt;span class="math"&gt;\(5\times10^4\)&lt;/span&gt; 个 BF16 元素）时 &lt;span class="math"&gt;\(d^2/M\approx0.33\)&lt;/span&gt;。看起来只省了 3 倍，但要注意两点：(1) 标准实现的 &lt;span class="math"&gt;\(N^2\)&lt;/span&gt; 项还带着“&lt;span class="math"&gt;\(S\)&lt;/span&gt; 写读、&lt;span class="math"&gt;\(P\)&lt;/span&gt; 写读”四次和 FP32 精度的常数；(2) 式 (3.13) 中 &lt;span class="math"&gt;\(K,V\)&lt;/span&gt; 的重复读取来自同一个头的不同 CTA，它们几乎同时运行，&lt;span class="math"&gt;\(K,V\)&lt;/span&gt;（一个头约几 MB）大多命中 L2。所以实际落到 HBM 的流量接近必需的 &lt;span class="math"&gt;\(\Theta(Nd)\)&lt;/span&gt;，而 FA 节省的主要是 &lt;span class="math"&gt;\(N^2\)&lt;/span&gt; 项的写回与显存占用。&lt;/p&gt;
+&lt;p&gt;FA1 论文还证明了一个下界：对 &lt;span class="math"&gt;\(M\in[d,Nd]\)&lt;/span&gt; 的所有取值，不存在精确 attention 算法能在渐近意义上做到少于 &lt;span class="math"&gt;\(\Theta(N^2d^2/M)\)&lt;/span&gt; 次 HBM 访问。也就是说，&lt;strong&gt;分块 + online softmax 在 IO 上是渐近最优的&lt;/strong&gt;，之后几代的提升都来自“计算侧”，而不是 IO 阶数。&lt;/p&gt;
+&lt;h3&gt;3.7 因果掩码的块分类&lt;/h3&gt;
+&lt;p&gt;自回归模型要求 query 位置 &lt;span class="math"&gt;\(t\)&lt;/span&gt; 只能看到 &lt;span class="math"&gt;\(s\le t\)&lt;/span&gt;。行块 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 覆盖 query 行 &lt;span class="math"&gt;\([iB_r,(i+1)B_r)\)&lt;/span&gt;，列块 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 覆盖 key 列 &lt;span class="math"&gt;\([jB_c,(j+1)B_c)\)&lt;/span&gt;（下标从 0 开始）。按块的位置可以分成三类（图 5）：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\text{tile}(i,j)=
+\begin{cases}
+\text{skip}, &amp;amp; jB_c&amp;gt;(i+1)B_r-1 \quad(\text{整块在对角线上方}),\\[2pt]
+\text{full}, &amp;amp; (j+1)B_c-1\le iB_r \quad(\text{整块在对角线下方}),\\[2pt]
+\text{mask}, &amp;amp; \text{otherwise}.
+\end{cases}
+\tag{3.15}
+$$&lt;/div&gt;
+&lt;p&gt;
+只有 mask 类的块需要逐元素加 &lt;span class="math"&gt;\(-\infty\)&lt;/span&gt;：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+(S_{ij})_{ab}\leftarrow-\infty\quad\text{if}\quad iB_r+a&amp;lt;jB_c+b .
+\tag{3.16}
+$$&lt;/div&gt;
+&lt;p&gt;
+因此行块 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 的内层循环只需要跑到 &lt;span class="math"&gt;\(j_{\max}(i)=\lfloor((i+1)B_r-1)/B_c\rfloor\)&lt;/span&gt;。&lt;span class="math"&gt;\(B_r=B_c\)&lt;/span&gt; 时总块数为 &lt;span class="math"&gt;\(T(T+1)/2\approx T^2/2\)&lt;/span&gt;，FLOPs 约减半，而 mask 的逐元素开销只出现在 &lt;span class="math"&gt;\(T\)&lt;/span&gt; 个对角块上。&lt;/p&gt;
+&lt;p&gt;实现上还有一个负载均衡问题：行块 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 的工作量正比于 &lt;span class="math"&gt;\(i\)&lt;/span&gt;，靠后的 CTA 更重。常见做法是让 CTA 按 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 从大到小调度，或者把首尾两个行块配对给同一个 CTA。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 5. 因果掩码下的块分类（式 3.15）。(a) 蓝色块完全可见、不需要 mask；橙色对角块需要逐元素 mask；虚线块整块跳过。(b) 对角块内部按式 (3.16) 置 \(-\infty\)。" src="/figures/20261126_flash_attention_causal.svg"&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;4 反向传播：重计算换显存&lt;/h2&gt;
+&lt;h3&gt;4.1 求导对象：对谁求偏导&lt;/h3&gt;
+&lt;p&gt;先明确一点：&lt;strong&gt;attention 算子本身没有可训练参数&lt;/strong&gt;。一层 attention 中真正要更新的参数是投影矩阵 &lt;span class="math"&gt;\(W_Q,W_K,W_V\in\mathbb R^{d_{\text{model}}\times d}\)&lt;/span&gt; 和输出投影 &lt;span class="math"&gt;\(W_O\in\mathbb R^{d\times d_{\text{model}}}\)&lt;/span&gt;。记标量损失为 &lt;span class="math"&gt;\(\mathcal L\)&lt;/span&gt;（与 lse 的 &lt;span class="math"&gt;\(L\)&lt;/span&gt; 区分），并约定 &lt;span class="math"&gt;\(dZ\equiv\partial\mathcal L/\partial Z\)&lt;/span&gt;，形状与 &lt;span class="math"&gt;\(Z\)&lt;/span&gt; 相同。单头的前向计算图为
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+X\ \xrightarrow{\ W_Q,W_K,W_V\ }\ Q,K,V\ \longrightarrow\ S=\frac{QK^\top}{\sqrt d}\ \longrightarrow\ P=\operatorname{softmax}_{\text{row}}(S)\ \longrightarrow\ O=PV\ \xrightarrow{\ W_O\ }\ Y=OW_O\ \longrightarrow\ \cdots\ \longrightarrow\ \mathcal L .
+$$&lt;/div&gt;
+&lt;p&gt;
+图中各量的角色如下：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;量&lt;/th&gt;
+&lt;th&gt;角色&lt;/th&gt;
+&lt;th&gt;是否求偏导&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(W_Q,W_K,W_V,W_O\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;可训练参数&lt;/td&gt;
+&lt;td&gt;是，&lt;span class="math"&gt;\(dW\)&lt;/span&gt; 用于参数更新&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(X\in\mathbb R^{N\times d_{\text{model}}}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;本层输入（上一层的输出）&lt;/td&gt;
+&lt;td&gt;是，&lt;span class="math"&gt;\(dX\)&lt;/span&gt; 继续反传给前一层&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(Q,K,V,S,P,O,Y\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;中间激活&lt;/td&gt;
+&lt;td&gt;是，但只是链式法则的途经点，用完即丢&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(1/\sqrt d\)&lt;/span&gt;、因果 mask&lt;/td&gt;
+&lt;td&gt;常数&lt;/td&gt;
+&lt;td&gt;否&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(L\)&lt;/span&gt;（lse）、&lt;span class="math"&gt;\(D\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;为加速反向而保存/预计算的统计量&lt;/td&gt;
+&lt;td&gt;否&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3&gt;4.2 链式法则逐步推导&lt;/h3&gt;
+&lt;p&gt;需要两条基本规则。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;规则 A（矩阵乘）&lt;/strong&gt;。设 &lt;span class="math"&gt;\(Z=AB\)&lt;/span&gt;，&lt;span class="math"&gt;\(A\in\mathbb R^{m\times k}\)&lt;/span&gt;，&lt;span class="math"&gt;\(B\in\mathbb R^{k\times n}\)&lt;/span&gt;，&lt;span class="math"&gt;\(Z\in\mathbb R^{m\times n}\)&lt;/span&gt;。已知上游传来的 &lt;span class="math"&gt;\(\partial\mathcal L/\partial Z\)&lt;/span&gt;，则
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\frac{\partial\mathcal L}{\partial A}=\frac{\partial\mathcal L}{\partial Z}\,B^\top,\qquad
+\frac{\partial\mathcal L}{\partial B}=A^\top\,\frac{\partial\mathcal L}{\partial Z},
+\qquad\text{简写为}\qquad dA=dZ\,B^\top,\quad dB=A^\top dZ .
+\tag{4.1}
+$$&lt;/div&gt;
+&lt;p&gt;
+形状检查：&lt;span class="math"&gt;\((m\times n)(n\times k)=m\times k\)&lt;/span&gt;，与 &lt;span class="math"&gt;\(A\)&lt;/span&gt; 相同；&lt;span class="math"&gt;\((k\times m)(m\times n)=k\times n\)&lt;/span&gt;，与 &lt;span class="math"&gt;\(B\)&lt;/span&gt; 相同。注意 &lt;span class="math"&gt;\(dA\)&lt;/span&gt; 是标量 &lt;span class="math"&gt;\(\mathcal L\)&lt;/span&gt; 对 &lt;span class="math"&gt;\(A\)&lt;/span&gt; 的偏导，与 &lt;span class="math"&gt;\(A\)&lt;/span&gt; 同形状；它不是 &lt;span class="math"&gt;\(\partial Z/\partial A\)&lt;/span&gt;，后者是 &lt;span class="math"&gt;\(m\times n\times m\times k\)&lt;/span&gt; 的 4 阶张量，反向传播中从不显式构造。&lt;/p&gt;
+&lt;p&gt;按元素推导。由 &lt;span class="math"&gt;\(Z_{ij}=\sum_{q'}A_{iq'}B_{q'j}\)&lt;/span&gt;，局部偏导为
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\frac{\partial Z_{ij}}{\partial A_{pq}}=\delta_{ip}\,B_{qj},\qquad
+\frac{\partial Z_{ij}}{\partial B_{pq}}=A_{ip}\,\delta_{jq}.
+$$&lt;/div&gt;
+&lt;p&gt;
+&lt;span class="math"&gt;\(A_{pq}\)&lt;/span&gt; 通过所有 &lt;span class="math"&gt;\(Z_{ij}\)&lt;/span&gt; 影响 &lt;span class="math"&gt;\(\mathcal L\)&lt;/span&gt;，由链式法则对 &lt;span class="math"&gt;\((i,j)\)&lt;/span&gt; 求和，&lt;span class="math"&gt;\(\delta\)&lt;/span&gt; 消去一个求和下标：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\frac{\partial\mathcal L}{\partial A_{pq}}
+=\sum_{i,j}\frac{\partial\mathcal L}{\partial Z_{ij}}\,\frac{\partial Z_{ij}}{\partial A_{pq}}
+=\sum_{j}\frac{\partial\mathcal L}{\partial Z_{pj}}\,B_{qj}
+=\Big(\frac{\partial\mathcal L}{\partial Z}B^\top\Big)_{pq},
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+\frac{\partial\mathcal L}{\partial B_{pq}}
+=\sum_{i,j}\frac{\partial\mathcal L}{\partial Z_{ij}}\,\frac{\partial Z_{ij}}{\partial B_{pq}}
+=\sum_{i}A_{ip}\,\frac{\partial\mathcal L}{\partial Z_{iq}}
+=\Big(A^\top\frac{\partial\mathcal L}{\partial Z}\Big)_{pq}.
+$$&lt;/div&gt;
+&lt;p&gt;
+也就是说，“上游偏导 × 局部 Jacobian”这一步链式法则，因为 &lt;span class="math"&gt;\(\partial Z/\partial A\)&lt;/span&gt; 的结构极其稀疏，塌缩成了一次普通的矩阵乘。&lt;span class="math"&gt;\(m=n=k=1\)&lt;/span&gt; 时它退化为标量情形 &lt;span class="math"&gt;\(\partial\mathcal L/\partial a=(\partial\mathcal L/\partial z)\cdot b\)&lt;/span&gt;。下文式 (4.3)–(4.12) 中所有 &lt;span class="math"&gt;\(d\square\)&lt;/span&gt; 都同理表示 &lt;span class="math"&gt;\(\partial\mathcal L/\partial\square\)&lt;/span&gt;，即标量损失对该量的偏导。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;规则 B（多路径求和）&lt;/strong&gt;。若变量 &lt;span class="math"&gt;\(x\)&lt;/span&gt; 经多条路径 &lt;span class="math"&gt;\(z_1,\dots,z_K\)&lt;/span&gt; 影响 &lt;span class="math"&gt;\(\mathcal L\)&lt;/span&gt;，则
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\frac{\partial\mathcal L}{\partial x}=\sum_{k=1}^{K}\frac{\partial\mathcal L}{\partial z_k}\frac{\partial z_k}{\partial x}.
+\tag{4.2}
+$$&lt;/div&gt;
+&lt;p&gt;从 &lt;span class="math"&gt;\(\mathcal L\)&lt;/span&gt; 沿计算图逆向，依次应用这两条规则。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第 0 步&lt;/strong&gt;：上游（残差、MLP 等后续层）给出 &lt;span class="math"&gt;\(dY\)&lt;/span&gt;，attention 层不关心它如何得到。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第 1 步：输出投影 &lt;span class="math"&gt;\(Y=OW_O\)&lt;/span&gt;&lt;/strong&gt;（规则 A）
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+dW_O=O^\top dY,\qquad dO=dY\,W_O^\top .
+\tag{4.3}
+$$&lt;/div&gt;
+&lt;p&gt;&lt;strong&gt;第 2 步：&lt;span class="math"&gt;\(O=PV\)&lt;/span&gt;&lt;/strong&gt;（规则 A）
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+dV=P^\top dO,\qquad dP=dO\,V^\top .
+\tag{4.4}
+$$&lt;/div&gt;
+&lt;p&gt;&lt;strong&gt;第 3 步：&lt;span class="math"&gt;\(P=\operatorname{softmax}_{\text{row}}(S)\)&lt;/span&gt;&lt;/strong&gt;。softmax 按行独立，&lt;span class="math"&gt;\(S\)&lt;/span&gt; 的第 &lt;span class="math"&gt;\(r\)&lt;/span&gt; 行只影响 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 的第 &lt;span class="math"&gt;\(r\)&lt;/span&gt; 行。对一行 &lt;span class="math"&gt;\(p=\operatorname{softmax}(s)\)&lt;/span&gt;，Jacobian 为 &lt;span class="math"&gt;\(\partial p_a/\partial s_b=p_a(\delta_{ab}-p_b)\)&lt;/span&gt;，即 &lt;span class="math"&gt;\(J=\operatorname{diag}(p)-pp^\top\)&lt;/span&gt;。按下标写链式法则：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+dS_{rb}=\sum_a dP_{ra}\,\frac{\partial P_{ra}}{\partial S_{rb}}
+=\sum_a dP_{ra}\,P_{ra}(\delta_{ab}-P_{rb})
+=P_{rb}\big(dP_{rb}-D_r\big),\qquad
+dS=P\odot\big(dP-D\mathbf 1^\top\big),
+\tag{4.5}
+$$&lt;/div&gt;
+&lt;p&gt;
+其中 &lt;span class="math"&gt;\(D_r=\sum_a P_{ra}dP_{ra}\)&lt;/span&gt;。这一项看上去需要整行的 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(dP\)&lt;/span&gt;，会破坏分块。但把式 (4.4) 的 &lt;span class="math"&gt;\(dP=dO\,V^\top\)&lt;/span&gt; 代入：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+D_r=\sum_a P_{ra}\,(dO_{r,:}\cdot V_{a,:})=dO_{r,:}\cdot\Big(\sum_a P_{ra}V_{a,:}\Big)=dO_{r,:}\cdot O_{r,:},
+\qquad D=\operatorname{rowsum}(dO\odot O).
+\tag{4.6}
+$$&lt;/div&gt;
+&lt;p&gt;
+所以 &lt;span class="math"&gt;\(D\in\mathbb R^N\)&lt;/span&gt; 只需要每行一个 &lt;span class="math"&gt;\(d\)&lt;/span&gt; 维点积，可以在反向主 kernel 之前用一个很小的预处理 kernel 算好，&lt;strong&gt;整行依赖被消掉了&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;第 4 步：&lt;span class="math"&gt;\(S=QK^\top/\sqrt d\)&lt;/span&gt;&lt;/strong&gt;（规则 A，把 &lt;span class="math"&gt;\(K^\top\)&lt;/span&gt; 当作 &lt;span class="math"&gt;\(B\)&lt;/span&gt;；&lt;span class="math"&gt;\(d(K^\top)=Q^\top dS/\sqrt d\)&lt;/span&gt;，转置即得 &lt;span class="math"&gt;\(dK\)&lt;/span&gt;）
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+dQ=\frac{dS\,K}{\sqrt d},\qquad dK=\frac{dS^\top Q}{\sqrt d}.
+\tag{4.7}
+$$&lt;/div&gt;
+&lt;p&gt;&lt;strong&gt;第 5 步：输入投影 &lt;span class="math"&gt;\(Q=XW_Q,\ K=XW_K,\ V=XW_V\)&lt;/span&gt;&lt;/strong&gt;（规则 A + 规则 B）
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+dW_Q=X^\top dQ,\quad dW_K=X^\top dK,\quad dW_V=X^\top dV,\qquad
+dX=dQ\,W_Q^\top+dK\,W_K^\top+dV\,W_V^\top\ (+\ \text{残差支路}).
+\tag{4.8}
+$$&lt;/div&gt;
+&lt;p&gt;
+&lt;span class="math"&gt;\(X\)&lt;/span&gt; 同时流向 &lt;span class="math"&gt;\(Q,K,V\)&lt;/span&gt; 三条路径，所以 &lt;span class="math"&gt;\(dX\)&lt;/span&gt; 是三项之和（规则 B）。&lt;span class="math"&gt;\(X^\top dQ\)&lt;/span&gt; 已对序列中所有 token 求和；对 batch 再求和一次。多头时各头对应 &lt;span class="math"&gt;\(W_Q\)&lt;/span&gt; 的不同列块，分别计算后拼接。若使用 RoPE，&lt;span class="math"&gt;\(dQ,dK\)&lt;/span&gt; 需先经过 RoPE 的反向（一个逆旋转），再进入式 (4.8)。&lt;/p&gt;
+&lt;h3&gt;4.3 FlashAttention 反向的接口与 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 的重建&lt;/h3&gt;
+&lt;p&gt;式 (4.3) 与 (4.8) 是普通的 &lt;span class="math"&gt;\(O(Nd\,d_{\text{model}})\)&lt;/span&gt; GEMM，由 autograd 在 attention kernel 之外完成。FlashAttention 的反向 kernel 只负责式 (4.4)–(4.7)：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\text{FA-bwd}:\ (Q,K,V,O,L,dO)\ \longmapsto\ (dQ,dK,dV).
+$$&lt;/div&gt;
+&lt;p&gt;
+这一段链式法则中仅有的 &lt;span class="math"&gt;\(N\times N\)&lt;/span&gt; 量是 &lt;span class="math"&gt;\(P\)&lt;/span&gt;、&lt;span class="math"&gt;\(dP\)&lt;/span&gt;、&lt;span class="math"&gt;\(dS\)&lt;/span&gt;，它们只在片上按块出现。唯一的问题是 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 不能存，需要重建。前向存了 &lt;span class="math"&gt;\(L=m+\log\ell\)&lt;/span&gt;，于是
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+P_{ij}=\exp\!\big(S_{ij}-L_i\mathbf 1^\top\big),
+\tag{4.9}
+$$&lt;/div&gt;
+&lt;p&gt;
+一次 exp 就能还原归一化后的概率，不需要再求 max 和 sum。&lt;/p&gt;
+&lt;h3&gt;4.4 分块反向算法&lt;/h3&gt;
+&lt;p&gt;对每个块 &lt;span class="math"&gt;\((i,j)\)&lt;/span&gt;（图 6b）：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\begin{aligned}
+&amp;amp;\text{① } S_{ij}=Q_iK_j^\top/\sqrt d, &amp;amp;&amp;amp;P_{ij}=\exp(S_{ij}-L_i\mathbf 1^\top),\\
+&amp;amp;\text{② } dV_j\mathrel{+}=P_{ij}^\top dO_i, &amp;amp;&amp;amp;\text{③ } dP_{ij}=dO_iV_j^\top,\\
+&amp;amp;dS_{ij}=P_{ij}\odot\big(dP_{ij}-D_i\mathbf 1^\top\big), &amp;amp;&amp;amp;\\
+&amp;amp;\text{④ } dK_j\mathrel{+}=dS_{ij}^\top Q_i/\sqrt d, &amp;amp;&amp;amp;\text{⑤ } dQ_i\mathrel{+}=dS_{ij}K_j/\sqrt d.
+\end{aligned}
+\tag{4.10}
+$$&lt;/div&gt;
+&lt;p&gt;
+这正是式 (4.4)–(4.7) 的分块版本：块 &lt;span class="math"&gt;\((i,j)\)&lt;/span&gt; 上的 &lt;span class="math"&gt;\(dS_{ij}\)&lt;/span&gt; 只依赖 &lt;span class="math"&gt;\(P_{ij}\)&lt;/span&gt;、&lt;span class="math"&gt;\(dP_{ij}\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(D_i\)&lt;/span&gt;，所以可以逐块在片上完成。每块共 5 次 MMA、2 次逐元素运算。注意两类累加的方向不同：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+dK_j,dV_j=\sum_{i}(\cdot)\quad(\text{沿 Q 方向，一列块内归约}),\qquad
+dQ_i=\sum_j(\cdot)\quad(\text{沿 K 方向，一行块内归约}).
+\tag{4.11}
+$$&lt;/div&gt;
+&lt;p&gt;
+一个 CTA 只能让其中一类留在片上。FA2 按列块 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 并行：&lt;span class="math"&gt;\(dK_j,dV_j\)&lt;/span&gt; 留在寄存器/SMEM 里累加，&lt;span class="math"&gt;\(dQ_i\)&lt;/span&gt; 用 FP32 原子加写回 HBM（图 6a）。这个“两向归约”的矛盾一直延续到 FA4，后者用 2-CTA MMA 进一步减少原子加（第 7.5 节）。&lt;/p&gt;
+&lt;h3&gt;4.5 FLOPs 账&lt;/h3&gt;
+&lt;p&gt;一次 &lt;span class="math"&gt;\((m\times k)\cdot(k\times n)\)&lt;/span&gt; 的 matmul 是 &lt;span class="math"&gt;\(2mnk\)&lt;/span&gt; FLOPs。单头、非因果：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\text{FLOPs}_{\text{fwd}}=\underbrace{2N^2d}_{QK^\top}+\underbrace{2N^2d}_{PV}=4N^2d,\qquad
+\text{FLOPs}_{\text{bwd}}=5\times2N^2d=10N^2d.
+\tag{4.12}
+$$&lt;/div&gt;
+&lt;p&gt;
+因果掩码下两者都约减半。反向比前向多出来的 &lt;span class="math"&gt;\(2N^2d\)&lt;/span&gt; 就是重算 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 的代价。这笔账划算，因为它省掉了 &lt;span class="math"&gt;\(N^2\)&lt;/span&gt; 的 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 存储和读写。另外，反向是 5 个 MMA 共用一份 SMEM 带宽，到了 Blackwell，这正是反向的瓶颈（第 7.1 节）。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 6. 反向传播（式 4.10–4.11）。(a) 按 \(K_j,V_j\) 并行：\(dK_j,dV_j\) 沿一列累加并留在片上，\(dQ_i\) 沿一行累加，需要原子加写回 HBM；(b) 单个块内的 5 次 MMA 与 2 次逐元素运算。\(D_i\) 由式 (4.6) 预先算好，\(P\) 由式 (4.9) 一次 exp 重建。" src="/figures/20261126_flash_attention_backward.svg"&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;5 FlashAttention-2：让 Tensor Core 吃饱&lt;/h2&gt;
+&lt;p&gt;FA1 在 A100 上只能达到理论峰值的 25–40%。IO 已经是最优了，剩下的损失来自&lt;strong&gt;计算侧的低效&lt;/strong&gt;。FA2 [Dao, 2023] 做了四件事。&lt;/p&gt;
+&lt;h3&gt;5.1 减少非 matmul FLOPs&lt;/h3&gt;
+&lt;p&gt;A100 上 FP16 tensor core 峰值 312 TFLOPS，而 FP32 非 matmul 运算只有 19.5 TFLOPS，&lt;strong&gt;每个非 matmul FLOP 贵约 16 倍&lt;/strong&gt;。一个 &lt;span class="math"&gt;\(B_r\times B_c\)&lt;/span&gt; 的块上，matmul 是 &lt;span class="math"&gt;\(4B_rB_cd\)&lt;/span&gt; FLOPs，softmax 及 rescale 约为 &lt;span class="math"&gt;\(c_1B_rB_c+c_2B_rd\)&lt;/span&gt;。即使 &lt;span class="math"&gt;\(c_1\)&lt;/span&gt; 只有个位数，按时间算也不能忽略。FA2 的改动：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;延迟归一化&lt;/strong&gt;：FA1 每步都维护已经归一化的 &lt;span class="math"&gt;\(O\)&lt;/span&gt;，即
+  &lt;div class="math"&gt;$$
+  O^{(j)}=\operatorname{diag}(\ell^{(j)})^{-1}\Big(\operatorname{diag}(\alpha^{(j)}\odot\ell^{(j-1)})O^{(j-1)}+\tilde P_jV_j\Big),
+  \tag{5.1}
+  $$&lt;/div&gt;
+  每步两次 &lt;span class="math"&gt;\(B_r\times d\)&lt;/span&gt; 的行缩放。FA2 改成式 (3.6) 的未归一化 &lt;span class="math"&gt;\(\tilde O\)&lt;/span&gt;，每步只乘一次 &lt;span class="math"&gt;\(\alpha\)&lt;/span&gt;，最后除一次 &lt;span class="math"&gt;\(\ell\)&lt;/span&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;只存 &lt;span class="math"&gt;\(L\)&lt;/span&gt;&lt;/strong&gt;：反向只需要 &lt;span class="math"&gt;\(L=m+\log\ell\)&lt;/span&gt;（式 4.9），不再分别存 &lt;span class="math"&gt;\(m\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(\ell\)&lt;/span&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;5.2 循环顺序对调与序列维并行&lt;/h3&gt;
+&lt;p&gt;FA1 外层遍历 &lt;span class="math"&gt;\(K_j,V_j\)&lt;/span&gt;，导致 &lt;span class="math"&gt;\(O_i\)&lt;/span&gt; 要在 HBM 里往返 &lt;span class="math"&gt;\(T_c\)&lt;/span&gt; 次（式 3.12）。FA2 把外层换成 &lt;span class="math"&gt;\(Q_i\)&lt;/span&gt;（图 7）：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;span class="math"&gt;\(O_i,m_i,\ell_i\)&lt;/span&gt; 整个内循环都留在寄存器，只在最后写一次；&lt;/li&gt;
+&lt;li&gt;不同行块 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 之间完全独立，可以分给不同 CTA，&lt;strong&gt;grid 变成 &lt;span class="math"&gt;\(T_r\times B\times H\)&lt;/span&gt;&lt;/strong&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;后者对长序列尤其重要。比如 &lt;span class="math"&gt;\(B=1\)&lt;/span&gt;、&lt;span class="math"&gt;\(H=16\)&lt;/span&gt; 时，FA1 只有 16 个 CTA，A100 却有 108 个 SM；FA2 在 &lt;span class="math"&gt;\(N=16\text{K}\)&lt;/span&gt;、&lt;span class="math"&gt;\(B_r=128\)&lt;/span&gt; 时有 &lt;span class="math"&gt;\(128\times16=2048\)&lt;/span&gt; 个 CTA，SM 能被占满。反向则按列块 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 并行（第 4.4 节）。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 7. 两种循环顺序（式 3.12–3.13）。(a) FA1：外层 \(K_j,V_j\)，\(O_i\) 每轮都要写回 HBM；(b) FA2+：外层 \(Q_i\)，\(O_i\) 留在寄存器，行块之间可以分给不同 CTA 并行。两者 IO 同阶，但 FA2 省掉了写回，并多出一个序列维的并行度。" src="/figures/20261126_flash_attention_loop_order.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;5.3 Warp 间分工：split-K → split-Q&lt;/h3&gt;
+&lt;p&gt;一个 CTA 通常有 4 个 warp。FA1 用 &lt;strong&gt;split-K&lt;/strong&gt;：每个 warp 负责 &lt;span class="math"&gt;\(K_j^\top\)&lt;/span&gt;（以及 &lt;span class="math"&gt;\(V_j\)&lt;/span&gt;）的一部分列，算出部分的 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(P_wV_w\)&lt;/span&gt;。但 softmax 需要整行的 max/sum，&lt;span class="math"&gt;\(O\)&lt;/span&gt; 的每一行又要所有 warp 的贡献相加，于是要写 SMEM、同步、再归约。&lt;/p&gt;
+&lt;p&gt;FA2 改成 &lt;strong&gt;split-Q&lt;/strong&gt;：每个 warp 负责 &lt;span class="math"&gt;\(Q_i\)&lt;/span&gt; 的一部分行，与完整的 &lt;span class="math"&gt;\(K_j,V_j\)&lt;/span&gt; 相乘。每个 warp 持有自己那些行的完整 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 行块，max/sum 和 &lt;span class="math"&gt;\(O\)&lt;/span&gt; 都在 warp 内完成，warp 之间不需要通信（图 8）。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 8. Warp 间的工作划分。(a) FA1 的 split-K：每一行的结果分散在所有 warp 中，需要经 SMEM 同步归约；(b) FA2 的 split-Q：每个 warp 拥有完整的若干行，彼此独立。" src="/figures/20261126_flash_attention_warp_split.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;5.4 因果块跳过&lt;/h3&gt;
+&lt;p&gt;按式 (3.15) 整块跳过对角线上方的块，只对对角块做逐元素 mask，因果 attention 再快约 1.7–2 倍。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;结论&lt;/strong&gt;：FA2 在 A100 上达到峰值的 50–73%，约为 FA1 的 2 倍。前向接近一般 GEMM 的效率，FA 成为训练框架的默认 attention 实现。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;6 FlashAttention-3：为 Hopper 重写——异步与特化&lt;/h2&gt;
+&lt;h3&gt;6.1 新的瓶颈：exp&lt;/h3&gt;
+&lt;p&gt;先定量看一个块上 exp 与 MMA 的时间比。前向每个 &lt;span class="math"&gt;\(B_r\times B_c\)&lt;/span&gt; 块有 &lt;span class="math"&gt;\(4B_rB_cd\)&lt;/span&gt; 个 MMA FLOPs 和 &lt;span class="math"&gt;\(B_rB_c\)&lt;/span&gt; 次 exp，所以
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+R=\frac{t_{\exp}}{t_{\text{mma}}}=\frac{B_rB_c/F_{\exp}}{4B_rB_cd/F_{\text{mma}}}=\frac{F_{\text{mma}}}{4d\cdot F_{\exp}},
+\tag{6.1}
+$$&lt;/div&gt;
+&lt;p&gt;
+其中 &lt;span class="math"&gt;\(F_{\exp}\)&lt;/span&gt; 是特殊函数单元（MUFU）的 exp 吞吐。每个 SM 的 MUFU 每周期约 16 次运算。按公开规格估算（&lt;span class="math"&gt;\(d=128\)&lt;/span&gt;）：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;GPU&lt;/th&gt;
+&lt;th&gt;&lt;span class="math"&gt;\(F_{\text{mma}}\)&lt;/span&gt;（稠密 BF16/FP16）&lt;/th&gt;
+&lt;th&gt;&lt;span class="math"&gt;\(F_{\exp}\)&lt;/span&gt;（≈ SM 数 × 16 × 频率）&lt;/th&gt;
+&lt;th&gt;&lt;span class="math"&gt;\(R\)&lt;/span&gt;&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;A100&lt;/td&gt;
+&lt;td&gt;312 TFLOPS&lt;/td&gt;
+&lt;td&gt;≈ 2.4 T/s&lt;/td&gt;
+&lt;td&gt;≈ 0.25&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;H100 SXM&lt;/td&gt;
+&lt;td&gt;989 TFLOPS&lt;/td&gt;
+&lt;td&gt;≈ 3.9 T/s&lt;/td&gt;
+&lt;td&gt;≈ 0.50&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;B200&lt;/td&gt;
+&lt;td&gt;≈ 2250 TFLOPS&lt;/td&gt;
+&lt;td&gt;≈ 4.4 T/s&lt;/td&gt;
+&lt;td&gt;≈ 1.0&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;在 A100 上 exp 只占 MMA 时间的四分之一，问题不大；在 H100 上已经到一半，&lt;strong&gt;如果 softmax 与 GEMM 串行执行，tensor core 有约 1/3 的时间在空等&lt;/strong&gt;；到了 B200，exp 与 MMA 耗时相当（第 7 节）。FA3 [Shah et al., 2024] 的核心目标就是&lt;strong&gt;让 exp 和 MMA 同时进行&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 9. 硬件的非对称缩放（按公开规格估算）。(a) 相对 A100 的吞吐：tensor core 增长 7 倍以上，而 MUFU exp 和共享内存带宽只增长不到 2 倍；(b) 式 (6.1) 的 exp/MMA 时间比；(c) 为喂饱 tensor core，每个 SM 每字节 SMEM 读取需要承载的 FLOPs（式 7.4）。B200 上 \(128\times128\) 的块恰好卡在极限。" src="/figures/20261126_flash_attention_hw_scaling.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;6.2 Hopper 的新硬件&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;WGMMA&lt;/strong&gt;：以 warpgroup（4 个 warp，128 线程）为单位的&lt;strong&gt;异步&lt;/strong&gt; MMA 指令，操作数可以直接从 SMEM 读，发射后线程可以去做别的事。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;TMA&lt;/strong&gt;（Tensor Memory Accelerator）：专用的拷贝引擎，按描述符异步地在 HBM 与 SMEM 之间搬运整块 tile，不占用计算线程和寄存器。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;setmaxnreg&lt;/strong&gt;：运行时在 warpgroup 之间重新分配寄存器。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;FA2 的写法是“同步”的：每个 warp 自己 load、自己算、自己等。这些新特性用不上。&lt;/p&gt;
+&lt;h3&gt;6.3 Warp 特化：生产者/消费者&lt;/h3&gt;
+&lt;p&gt;FA3 把 CTA 里的 warpgroup 分成两种角色：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;生产者（producer）&lt;/strong&gt;：只发 TMA，把 &lt;span class="math"&gt;\(K_j,V_j\)&lt;/span&gt; 搬进 SMEM 中的多级环形缓冲。它几乎不需要寄存器，用 &lt;code&gt;setmaxnreg&lt;/code&gt; 把寄存器让出去。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;消费者（consumer）&lt;/strong&gt;：发 WGMMA、做 softmax，拿到更多寄存器以容纳更大的 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(\tilde O\)&lt;/span&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;二者通过 SMEM 中的 mbarrier 同步：缓冲槽“已满”时消费者开始算，“已空”时生产者开始搬。数据搬运和计算因此在硬件层面自然重叠。&lt;/p&gt;
+&lt;h3&gt;6.4 Ping-pong 调度（warpgroup 之间）&lt;/h3&gt;
+&lt;p&gt;两个消费者 warpgroup 各自负责一个 &lt;span class="math"&gt;\(Q\)&lt;/span&gt; 块。用 named barrier 强制它们交替：WG1 发射 GEMM（&lt;span class="math"&gt;\(\tilde PV\)&lt;/span&gt; 和下一块的 &lt;span class="math"&gt;\(QK^\top\)&lt;/span&gt;）时，WG2 做 softmax；然后交换（图 10a）。在 tensor core 看来，GEMM 流是连续的，softmax 的时间被另一个 warpgroup 的 GEMM 盖住了。&lt;span class="math"&gt;\(R\approx0.5\)&lt;/span&gt;（式 6.1）时，softmax 恰好能被完全隐藏。&lt;/p&gt;
+&lt;h3&gt;6.5 Warpgroup 内流水&lt;/h3&gt;
+&lt;p&gt;在同一个 warpgroup 内部，也可以把第 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 块的 softmax 与第 &lt;span class="math"&gt;\(j+1\)&lt;/span&gt; 块的 &lt;span class="math"&gt;\(S_{j+1}=Q_iK_{j+1}^\top\)&lt;/span&gt; 重叠：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\underbrace{S_{j+1}=Q_iK_{j+1}^\top}_{\text{WGMMA, async}}\ \ \big\|\ \ \underbrace{\tilde P_j=\exp(S_j-m^{(j)}\mathbf 1^\top),\ \ell,\alpha}_{\text{MUFU/FP32}}
+\ \ \longrightarrow\ \ \tilde O\mathrel{+}=\tilde P_jV_j .
+\tag{6.2}
+$$&lt;/div&gt;
+&lt;p&gt;
+代价是多占一份 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 的寄存器，也就是块大小与流水深度之间的权衡（图 10b）。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 10. FA3 的两层重叠。(a) 两个消费者 warpgroup ping-pong：一个做 GEMM 时另一个做 softmax，tensor core 保持连续工作，生产者 warp 用 TMA 持续预取 \(K_j,V_j\)；(b) warpgroup 内流水（式 6.2）：softmax\((S_j)\) 与 \(S_{j+1}\) 的 GEMM 同时进行。" src="/figures/20261126_flash_attention_fa3_pingpong.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;6.6 FP8：布局与量化误差&lt;/h3&gt;
+&lt;p&gt;Hopper 的 FP8 WGMMA 吞吐是 FP16 的 2 倍，但有两个麻烦。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;布局&lt;/strong&gt;。FP8 WGMMA 要求 SMEM 中的操作数是 K-major（沿归约维连续）。&lt;span class="math"&gt;\(PV\)&lt;/span&gt; 这次乘法的归约维是序列维，而 &lt;span class="math"&gt;\(V\)&lt;/span&gt; 在内存里是 head-dim 连续的，因此 FA3 在 kernel 内用 &lt;code&gt;ldmatrix/stmatrix&lt;/code&gt; 对 &lt;span class="math"&gt;\(V\)&lt;/span&gt; 块做转置。另外，第一个 GEMM 输出的 FP32 累加器在寄存器里的布局，与第二个 GEMM 要求的 FP8 A 操作数布局不一致，需要做一次寄存器内的字节重排。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;误差&lt;/strong&gt;。LLM 激活中常有少数离群通道，按张量量化时它们会吃掉 FP8 的动态范围。FA3 用两招：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;块级量化&lt;/strong&gt;：每个 &lt;span class="math"&gt;\(Q_i\)&lt;/span&gt;、&lt;span class="math"&gt;\(K_j\)&lt;/span&gt;、&lt;span class="math"&gt;\(V_j\)&lt;/span&gt; 块单独一个缩放因子；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Incoherent processing&lt;/strong&gt;：用随机正交矩阵 &lt;span class="math"&gt;\(M\)&lt;/span&gt;（随机符号对角阵 × Hadamard 矩阵）同时变换 &lt;span class="math"&gt;\(Q\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(K\)&lt;/span&gt;。由于 &lt;span class="math"&gt;\(MM^\top=I\)&lt;/span&gt;，
+  &lt;div class="math"&gt;$$
+  (QM)(KM)^\top=QMM^\top K^\top=QK^\top,
+  \tag{6.3}
+  $$&lt;/div&gt;
+  attention 的结果不变，但离群值被“摊平”到所有通道上。快速 Walsh–Hadamard 变换只需 &lt;span class="math"&gt;\(O(d\log d)\)&lt;/span&gt;，可以融合进前面的 RoPE 等算子。论文报告，在含离群值的数据上，这样做的数值误差比逐张量 FP8 基线低约 2.6 倍。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;结论&lt;/strong&gt;：FA3 在 H100 上 FP16 约 740 TFLOPS（约 75% 峰值），FP8 接近 1.2 PFLOPS。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;7 FlashAttention-4：为 Blackwell 重写——非对称硬件缩放&lt;/h2&gt;
+&lt;h3&gt;7.1 背景：两个新瓶颈&lt;/h3&gt;
+&lt;p&gt;FA4 [Zadouri et al., 2026] 于 2026 年 3 月发布，由 Tri Dao 团队与 Meta、Colfax、NVIDIA 等合作完成。它的出发点是&lt;strong&gt;非对称硬件缩放&lt;/strong&gt;：B200 的 tensor core 吞吐相对 H100 翻倍，但每个 SM 的 exp 单元和共享内存带宽几乎没变（图 9a）。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;前向：exp 成为瓶颈&lt;/strong&gt;。由式 (6.1)，B200 上 &lt;span class="math"&gt;\(R\approx1\)&lt;/span&gt;：即使 softmax 与 MMA 完美重叠，exp 也和 MMA 一样长。这时光靠重叠已经不够，必须&lt;strong&gt;减少 MUFU 的工作量，或者让别的单元分担&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;反向：共享内存带宽成为瓶颈&lt;/strong&gt;。对一个 &lt;span class="math"&gt;\(m\times n\times k\)&lt;/span&gt; 的 MMA，若两个操作数都从 SMEM 读（BF16），则
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\mathcal I_{\text{smem}}=\frac{2mnk}{2k(m+n)}=\frac{mn}{m+n}\ \ \text{FLOP/B}.
+\tag{7.1}
+$$&lt;/div&gt;
+&lt;p&gt;
+每个 SM 的 SMEM 带宽约 128 B/clk。tensor core 每周期的稠密 BF16 FLOPs 在 A100、H100、B200 上分别约为 2048、4096、8192。所以要喂饱 tensor core，需要
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\mathcal I_{\text{smem}}\ \ge\ \frac{\text{MMA FLOP/clk/SM}}{128\ \text{B/clk/SM}}\approx 16,\ 32,\ 64\quad(\text{A100, H100, B200}).
+\tag{7.2}
+$$&lt;/div&gt;
+&lt;p&gt;
+而 &lt;span class="math"&gt;\(128\times128\)&lt;/span&gt; 的块由式 (7.1) 只有 &lt;span class="math"&gt;\(128\cdot128/256=64\)&lt;/span&gt;，在 B200 上&lt;strong&gt;正好卡在极限&lt;/strong&gt;，任何额外的 SMEM 读写（反向里的 &lt;span class="math"&gt;\(dS\)&lt;/span&gt;、&lt;span class="math"&gt;\(P\)&lt;/span&gt; 写回、&lt;span class="math"&gt;\(dQ\)&lt;/span&gt; 累加）都会让 tensor core 等待（图 9c）。反向的 5 个 MMA 里有好几个两个操作数都在 SMEM，所以反向首先被 SMEM 带宽限制。&lt;/p&gt;
+&lt;p&gt;FA4 针对这两个瓶颈做了算法与 kernel 流水的协同设计。&lt;/p&gt;
+&lt;h3&gt;7.2 TMEM、全异步 MMA 与新的 ping-pong&lt;/h3&gt;
+&lt;p&gt;Blackwell 新增了 &lt;strong&gt;Tensor Memory（TMEM）&lt;/strong&gt;：每个 SM 一块 256 KB 的专用存储，&lt;code&gt;tcgen05.mma&lt;/code&gt; 的累加器直接写在 TMEM 里，而不是寄存器里。这带来三个变化：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;MMA 完全异步&lt;/strong&gt;：一个线程发射 &lt;code&gt;tcgen05.mma&lt;/code&gt;，完成后通过 mbarrier（&lt;code&gt;tcgen05.commit&lt;/code&gt;）通知，没有 warp 阻塞在 MMA 上；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;更大的块&lt;/strong&gt;：累加器不占寄存器，寄存器全部留给 softmax；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;新的数据通路&lt;/strong&gt;：&lt;span class="math"&gt;\(S=QK^\top\)&lt;/span&gt; 写进 TMEM，softmax 线程从 TMEM 读 &lt;span class="math"&gt;\(S\)&lt;/span&gt;、写回 BF16 的 &lt;span class="math"&gt;\(P\)&lt;/span&gt;，&lt;span class="math"&gt;\(PV\)&lt;/span&gt; 这次 MMA 可以直接以 TMEM 中的 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 为操作数。由式 (7.1)，一个操作数不从 SMEM 读时，&lt;span class="math"&gt;\(\mathcal I_{\text{smem}}=\frac{2mnk}{2kn}=m\)&lt;/span&gt;，&lt;span class="math"&gt;\(m=128\)&lt;/span&gt; 时翻倍到 128。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;FA4 前向的每个 CTA 同时处理&lt;strong&gt;两个 Q 块&lt;/strong&gt; &lt;span class="math"&gt;\(Q^H,Q^L\)&lt;/span&gt;（各 128 行），warp 按角色特化（图 11）：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Load warp&lt;/strong&gt;：用 TMA 把 &lt;span class="math"&gt;\(Q^H,Q^L\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(K_j,V_j\)&lt;/span&gt; 搬进 SMEM 的多级环形缓冲；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;MMA warp&lt;/strong&gt;：单个线程依次发射 &lt;span class="math"&gt;\(S^H_j, S^L_j, P^HV_j, P^LV_j,\dots\)&lt;/span&gt;；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;两个 softmax warpgroup&lt;/strong&gt;：分别负责 &lt;span class="math"&gt;\(S^H\)&lt;/span&gt;、&lt;span class="math"&gt;\(S^L\)&lt;/span&gt;。TMEM 的布局让&lt;strong&gt;一个线程正好拥有一整行&lt;/strong&gt;，rowmax/rowsum 不需要 warp shuffle；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Correction warpgroup&lt;/strong&gt;：负责 &lt;span class="math"&gt;\(\tilde O\)&lt;/span&gt; 的 rescale（第 7.4 节）和最后的归一化、写回。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;两个 Q 块 ping-pong：tensor core 在算 &lt;span class="math"&gt;\(S^L_j\)&lt;/span&gt; 时，softmax WG H 在处理 &lt;span class="math"&gt;\(S^H_j\)&lt;/span&gt;；反之亦然。与 FA3 不同的是，这里 MMA 由一个专门的 warp 发射，softmax 和 correction 也各有专门的 warp，流水完全由 mbarrier 驱动。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 11. FA4 前向在一个 Blackwell CTA 上的结构（示意）。Load warp 用 TMA 填 SMEM；MMA warp 单线程发射 tcgen05.mma，累加器 \(S\)、\(\tilde O\) 在 TMEM 中；两个 softmax warpgroup 各负责一个 Q 块，一个线程处理一行；correction warpgroup 负责条件 rescale 与写回。右下是两个 Q 块的 ping-pong 时间线。" src="/figures/20261126_flash_attention_fa4_pipeline.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;7.3 软件模拟 exp&lt;/h3&gt;
+&lt;p&gt;既然 MUFU 不够，就让&lt;strong&gt;吞吐高得多的 FMA 单元&lt;/strong&gt;也来算一部分 exp。先把 softmax 的缩放和底数变换合并成一次 FFMA：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+e^{(s-m)/\sqrt d}=2^{y},\qquad y=s\cdot\frac{\log_2e}{\sqrt d}-m\cdot\frac{\log_2e}{\sqrt d}.
+\tag{7.3}
+$$&lt;/div&gt;
+&lt;p&gt;
+（FA 系列一直用 &lt;code&gt;exp2&lt;/code&gt;，把 &lt;span class="math"&gt;\(\log_2e/\sqrt d\)&lt;/span&gt; 预先乘进 softmax scale。）然后做 Cody–Waite 式的范围约简：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+2^{y}=2^{n}\cdot2^{f},\qquad n=\lfloor y\rfloor\in\mathbb Z,\quad f=y-n\in[0,1),
+\tag{7.4}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+2^{f}\approx p(f)=c_0+f\big(c_1+f(c_2+fc_3)\big),\qquad
+\operatorname{bits}(2^y)=\operatorname{bits}(p(f))+(n\ll23).
+\tag{7.5}
+$$&lt;/div&gt;
+&lt;p&gt;
+&lt;span class="math"&gt;\(p(f)\in[1,2)\)&lt;/span&gt;，它的指数域恰好为 0（偏置 127），所以把整数 &lt;span class="math"&gt;\(n\)&lt;/span&gt; 加到 IEEE-754 FP32 的指数位上（左移 23 位），就等于乘以 &lt;span class="math"&gt;\(2^n\)&lt;/span&gt;。整个过程只用 FMA、取整和一次整数加法，完全不经过 MUFU（图 12a）。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;几阶多项式够用？&lt;/strong&gt; 关键在于 &lt;span class="math"&gt;\(\tilde P\)&lt;/span&gt; 随后会被转成 BF16 喂给 &lt;span class="math"&gt;\(PV\)&lt;/span&gt; 的 MMA。BF16 有 8 位有效数字（含隐含位），舍入误差上限是 &lt;span class="math"&gt;\(2^{-9}\approx1.95\times10^{-3}\)&lt;/span&gt;。我们用线性规划求 &lt;span class="math"&gt;\(2^f\)&lt;/span&gt; 在 &lt;span class="math"&gt;\([0,1)\)&lt;/span&gt; 上的相对误差 minimax 多项式，得到：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;阶数&lt;/th&gt;
+&lt;th&gt;最大相对误差&lt;/th&gt;
+&lt;th&gt;&lt;span class="math"&gt;\(\log_2\)&lt;/span&gt;&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(3.0\times10^{-2}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(-5.1\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;2&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(1.7\times10^{-3}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(-9.2\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;strong&gt;3&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(\mathbf{7.5\times10^{-5}}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(\mathbf{-13.7}\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;4&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(2.6\times10^{-6}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(-18.6\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;5&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(6.4\times10^{-8}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(-23.9\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;2 阶刚好压在 BF16 舍入误差附近，没有余量；&lt;strong&gt;3 阶比 BF16 的舍入误差小约 26 倍&lt;/strong&gt;，是“刚好够用”的最低阶（图 12b）。具体使用的阶数和系数以 FA4 的实现为准，但量级就是这样。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;MUFU 与 FMA 怎么分工？&lt;/strong&gt; 设一行中比例为 &lt;span class="math"&gt;\(\rho\)&lt;/span&gt; 的 exp 走 FMA 模拟，每次模拟需要 &lt;span class="math"&gt;\(c\)&lt;/span&gt; 条 FMA 类指令（约 3 次 Horner + 取整、相减、移位加，&lt;span class="math"&gt;\(c\approx6\sim10\)&lt;/span&gt;）。每个 SM 每周期有 128 条 FP32 FMA、16 次 MUFU，则 exp 的时间
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+t_{\exp}(\rho)\propto\max\!\Big(\frac{1-\rho}{16},\ \frac{c\,\rho}{128}\Big),\qquad
+\rho^*=\frac{128}{128+16c}.
+\tag{7.6}
+$$&lt;/div&gt;
+&lt;p&gt;
+&lt;span class="math"&gt;\(c=8\)&lt;/span&gt; 时 &lt;span class="math"&gt;\(\rho^*=0.5\)&lt;/span&gt;，理论上 exp 吞吐可以翻倍。但 FMA 单元还要做 max、sum、缩放、类型转换等工作，所以实际只把一部分 exp 交给 FMA，比例按 head dim 和流水情况调优。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 12. 软件模拟 exp（式 7.3–7.5）。(a) 只用 FMA 与整数运算计算 \(2^y\)：范围约简、Horner 多项式、把 \(n\) 加到 FP32 指数域；(b) \(2^f\) 的 1–5 阶 minimax 多项式的相对误差（LP 求解）。红色虚线是 BF16 舍入误差 \(2^{-9}\)，3 阶是第一个有明显余量的阶数。" src="/figures/20261126_flash_attention_exp_emulation.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;7.4 条件 softmax rescale&lt;/h3&gt;
+&lt;p&gt;式 (3.6) 每当行最大值增大，就要把 &lt;span class="math"&gt;\(\tilde O\)&lt;/span&gt; 整体乘一次 &lt;span class="math"&gt;\(\alpha\)&lt;/span&gt;。这是 &lt;span class="math"&gt;\(B_r\times d\)&lt;/span&gt; 次非 matmul 运算，在 FA4 中还意味着从 TMEM 读出、乘、写回。FA4 的观察是：&lt;strong&gt;参考最大值不必是精确的当前最大值&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;由第 3.3 节的观察 2，对每行任取参考值 &lt;span class="math"&gt;\(m_{\mathrm{ref}}\)&lt;/span&gt;，只要 &lt;span class="math"&gt;\(\ell\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(\tilde O\)&lt;/span&gt; 用同一个参考值：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\ell=\sum_k 2^{y_k-m_{\mathrm{ref}}},\qquad \tilde O=\sum_k 2^{y_k-m_{\mathrm{ref}}}v_k,\qquad
+\frac{\tilde O}{\ell}=\frac{2^{-m_{\mathrm{ref}}}\sum_k 2^{y_k}v_k}{2^{-m_{\mathrm{ref}}}\sum_k2^{y_k}}=o,
+\tag{7.7}
+$$&lt;/div&gt;
+&lt;p&gt;
+结果就与 &lt;span class="math"&gt;\(m_{\mathrm{ref}}\)&lt;/span&gt; 无关。于是对第 &lt;span class="math"&gt;\(j\)&lt;/span&gt; 块（行最大值 &lt;span class="math"&gt;\(b_j\)&lt;/span&gt;，log2 单位）采用规则
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\begin{cases}
+b_j\le m_{\mathrm{ref}}+\tau: &amp;amp; m_{\mathrm{ref}}\ \text{不变},\ \ \tilde P_j=2^{Y_j-m_{\mathrm{ref}}},\ \ \text{不 rescale},\\[2pt]
+b_j&amp;gt;m_{\mathrm{ref}}+\tau: &amp;amp; m'_{\mathrm{ref}}=b_j,\ \ (\ell,\tilde O)\leftarrow 2^{m_{\mathrm{ref}}-m'_{\mathrm{ref}}}(\ell,\tilde O),\ \ m_{\mathrm{ref}}\leftarrow m'_{\mathrm{ref}}.
+\end{cases}
+\tag{7.8}
+$$&lt;/div&gt;
+&lt;p&gt;
+&lt;strong&gt;安全性&lt;/strong&gt;：在第一种情况下 &lt;span class="math"&gt;\(\tilde P_j\)&lt;/span&gt; 的每个元素 &lt;span class="math"&gt;\(\le 2^{\tau}\)&lt;/span&gt;，于是
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\ell\le N\cdot2^{\tau},\qquad \|\tilde O_{r,:}\|_\infty\le N\cdot 2^{\tau}\max_k\|v_k\|_\infty .
+\tag{7.9}
+$$&lt;/div&gt;
+&lt;p&gt;
+比如 &lt;span class="math"&gt;\(\tau=8\)&lt;/span&gt;（&lt;span class="math"&gt;\(2^8=256\)&lt;/span&gt;）、&lt;span class="math"&gt;\(N=10^6\approx2^{20}\)&lt;/span&gt; 时 &lt;span class="math"&gt;\(\ell\le2^{28}\)&lt;/span&gt;，离 FP32 的上限 &lt;span class="math"&gt;\(2^{128}\)&lt;/span&gt; 还很远。BF16 与 FP32 的指数范围相同，转成 BF16 的 &lt;span class="math"&gt;\(\tilde P\)&lt;/span&gt; 也不会溢出。所以条件 rescale &lt;strong&gt;不损失精度&lt;/strong&gt;，只是让中间量的数值范围稍大一些。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;能省多少？&lt;/strong&gt; 典型的一行 logit 在前几个块里最大值增长较快，之后趋于稳定（尤其是存在 attention sink 或 BOS token 时，最大值往往在第一个块就确定了）。图 13 的模拟中，48 个块里精确最大值增大了 12 次，即标准 FA 要做 12 次 rescale；取 &lt;span class="math"&gt;\(\tau=8\)&lt;/span&gt; 后只需 1 次。剩下的少量 rescale 交给专门的 correction warpgroup，不阻塞 softmax 的关键路径。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 13. 条件 rescale（式 7.7–7.9）。(a) 模拟的一行（log2 单位）：灰点是各块的行最大值，红线是精确的运行最大值（底部刻度为 12 次 rescale），蓝线是惰性更新的参考值 \(m_{\mathrm{ref}}\)，浅蓝带是 \([m_{\mathrm{ref}},m_{\mathrm{ref}}+\tau]\)，只在越界时更新一次；(b) 精确性与安全性的推导。" src="/figures/20261126_flash_attention_conditional_rescale.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;7.5 2-CTA MMA：降低共享内存流量&lt;/h3&gt;
+&lt;p&gt;Blackwell 的 &lt;code&gt;tcgen05.mma&lt;/code&gt; 支持 &lt;strong&gt;2-CTA 模式&lt;/strong&gt;：同一 cluster 里的两个 CTA 协作执行一条 &lt;span class="math"&gt;\(M=256\)&lt;/span&gt; 的 MMA。CTA &lt;span class="math"&gt;\(r\)&lt;/span&gt; 提供 &lt;span class="math"&gt;\(A_r\)&lt;/span&gt;（128 行），&lt;span class="math"&gt;\(B\)&lt;/span&gt; 按列分成两半 &lt;span class="math"&gt;\(B_0,B_1\)&lt;/span&gt;，分别存在两个 CTA 的 SMEM 里，结果 &lt;span class="math"&gt;\(C_r=A_r[B_0\,|\,B_1]\)&lt;/span&gt; 写进 CTA &lt;span class="math"&gt;\(r\)&lt;/span&gt; 的 TMEM。每个 CTA 只需要从自己的 SMEM 读一半的 &lt;span class="math"&gt;\(B\)&lt;/span&gt;：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\mathcal I_{\text{smem}}^{\text{1-CTA}}=\frac{128n}{128+n},\qquad
+\mathcal I_{\text{smem}}^{\text{2-CTA}}=\frac{2\cdot128\cdot nk}{2k(128+n/2)}=\frac{128n}{128+n/2}.
+\tag{7.10}
+$$&lt;/div&gt;
+&lt;p&gt;
+&lt;span class="math"&gt;\(n=128\)&lt;/span&gt; 时从 64 提高到 85.3，越过了式 (7.2) 中 B200 的 64；&lt;span class="math"&gt;\(n=256\)&lt;/span&gt; 时从 85.3 提高到 128（图 14）。反向的多个 MMA 两个操作数都在 SMEM，正是最需要这一点的地方。FA4 还用 2-CTA 模式重新安排了反向的工作划分，减少了 &lt;span class="math"&gt;\(dQ\)&lt;/span&gt; 的原子加次数（式 4.11 中跨 CTA 的归约）。具体的 MMA 分配方式请以论文为准。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 14. 1-CTA 与 2-CTA MMA 的共享内存算术强度（式 7.1、7.10）。2-CTA 模式下一对 CTA 共同完成 \(M=256\) 的 MMA，各自只存、只读一半的 \(B\)，每字节 SMEM 读取承载的 FLOPs 提高约 1.33–1.5 倍。" src="/figures/20261126_flash_attention_two_cta.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;7.6 工程栈：CuTeDSL&lt;/h3&gt;
+&lt;p&gt;FA4 不再用 C++ 模板，而是用 &lt;strong&gt;CuTeDSL&lt;/strong&gt;，也就是嵌在 Python 中的 CUTLASS/CuTe 风格 DSL，面向 Hopper 与 Blackwell，安装方式是 &lt;code&gt;pip install flash-attn-4&lt;/code&gt;。好处有两个：一是编译与迭代速度大幅提升（C++ 模板版 FA 的编译时间是出了名的长）；二是上层框架可以&lt;strong&gt;生成&lt;/strong&gt;变体，而不是手写。&lt;/p&gt;
+&lt;h3&gt;7.7 性能与限制&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;B200 上 BF16 最高约 1600 TFLOPS，约为理论峰值的 71%；&lt;/li&gt;
+&lt;li&gt;前向比 cuDNN 9.13 快 1.1–1.3 倍，比 Triton 实现快 2.1–2.7 倍；长序列下反向也持续领先；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;硬件限制&lt;/strong&gt;：面向数据中心 Blackwell（SM100/SM103，即 B200、GB200、B300）。桌面 Blackwell（SM120，如 RTX 5090）没有 TMEM/&lt;code&gt;tcgen05&lt;/code&gt;，无法运行 FA4；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;短序列&lt;/strong&gt;：例如 seq=512、head dim=64 时 FA4 不一定占优，流水线填充和调度开销会显现。部署前建议在自己的形状上跑 benchmark。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;7.8 生态&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;FlexAttention&lt;/strong&gt;：PyTorch 的 FlexAttention 已在 Hopper 与 Blackwell 上加入 FA4 后端。用户写 &lt;code&gt;score_mod&lt;/code&gt;/&lt;code&gt;mask_mod&lt;/code&gt;，框架生成 CuTeDSL 代码并 JIT 编译。据报道，在算力受限的负载上比 Triton 后端快约 1.2–3.2 倍。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;低精度&lt;/strong&gt;：PyTorch 也发布了面向 Blackwell 的端到端 block-scaled 低精度 FA4 工作（MXFP8 等）。它延续了 FA3 的块级量化思想，并利用 Blackwell 的硬件块缩放。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h2&gt;8 推理与分布式：同一个合并算子的再利用&lt;/h2&gt;
+&lt;p&gt;训练与 prefill 时 &lt;span class="math"&gt;\(N\)&lt;/span&gt; 个 query 一起算，并行度来自 Q 的行块。推理 decode 时每步只有 1 个 query，K/V cache 却很长，按 Q 并行只有 &lt;span class="math"&gt;\(B\times H\)&lt;/span&gt; 个 CTA。解决办法都基于式 (3.10)–(3.11) 的结合律。&lt;/p&gt;
+&lt;h3&gt;8.1 Flash-Decoding / Split-KV&lt;/h3&gt;
+&lt;p&gt;把 KV 序列切成 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 段，每段一个 CTA，各自算出局部状态 &lt;span class="math"&gt;\(\sigma_p=(m_p,\ell_p,\tilde O_p)\)&lt;/span&gt; 或 &lt;span class="math"&gt;\((o_p,L_p)\)&lt;/span&gt;，再用一个很小的归约 kernel 合并：
+&lt;/p&gt;
+&lt;div class="math"&gt;$$
+m=\max_p m_p,\qquad \ell=\sum_p e^{m_p-m}\ell_p,\qquad o=\frac{1}{\ell}\sum_p e^{m_p-m}\tilde O_p .
+\tag{8.1}
+$$&lt;/div&gt;
+&lt;p&gt;
+因为 &lt;span class="math"&gt;\(\oplus\)&lt;/span&gt; 满足结合律，归约可以是任意形状的树（图 15a）。&lt;span class="math"&gt;\(P\)&lt;/span&gt; 的选择要在“填满 SM”与“归约开销”之间权衡，通常由 heuristics 根据 &lt;span class="math"&gt;\(B,H,N\)&lt;/span&gt; 决定。GQA/MQA 下还可以把同一个 KV 头对应的多个 query 头打包成一个 Q 块，提高 MMA 的利用率。&lt;/p&gt;
+&lt;h3&gt;8.2 PagedAttention 与变长序列&lt;/h3&gt;
+&lt;p&gt;推理服务把 KV cache 按固定大小的页管理 [Kwon et al., 2023]，kernel 需要支持通过页表间接寻址 &lt;span class="math"&gt;\(K_j,V_j\)&lt;/span&gt;，以及 batch 内不同长度的序列（varlen）。这对分块算法没有本质影响，只是 load 阶段从“连续地址”变成“查表”。在 FA3/FA4 中，这一步由 TMA 或 &lt;code&gt;cp.async&lt;/code&gt; 的 gather 完成。&lt;/p&gt;
+&lt;h3&gt;8.3 Ring Attention / 上下文并行&lt;/h3&gt;
+&lt;p&gt;训练 128K–1M 上下文时，单卡放不下整条序列。&lt;span class="math"&gt;\(P\)&lt;/span&gt; 张卡各持有 &lt;span class="math"&gt;\(N/P\)&lt;/span&gt; 个 token 的 &lt;span class="math"&gt;\(Q_p,K_p,V_p\)&lt;/span&gt;，K/V 块沿环形拓扑传递 [Liu et al., 2023]：第 &lt;span class="math"&gt;\(t\)&lt;/span&gt; 步，GPU &lt;span class="math"&gt;\(p\)&lt;/span&gt; 用本地的 &lt;span class="math"&gt;\(Q_p\)&lt;/span&gt; 与收到的 &lt;span class="math"&gt;\(KV_{(p-t)\bmod P}\)&lt;/span&gt; 做一次 FA，用 &lt;span class="math"&gt;\(\oplus\)&lt;/span&gt; 并入本地状态，同时把这个 KV 块发给下一张卡（图 15b）。&lt;span class="math"&gt;\(P\)&lt;/span&gt; 步之后每张卡都得到精确的 &lt;span class="math"&gt;\(O_p\)&lt;/span&gt;，每卡显存为 &lt;span class="math"&gt;\(O(N/P)\)&lt;/span&gt;，通信可以与计算重叠。因果掩码下各卡负载不均，常用 zigzag/striped 切分来平衡。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="图 15. 合并算子 \(\oplus\)（式 3.10、8.1）的两种用法。(a) Flash-Decoding：一个 query 的 KV cache 被切成 \(P\) 段并行计算，局部状态 \(s_p=(m_p,\ell_p,\tilde O_p)\) 经归约树合并；(b) Ring Attention：KV 块在 GPU 环上轮转，每一步用 \(\oplus\) 累积，\(P\) 步后得到精确结果。" src="/figures/20261126_flash_attention_split_kv_ring.svg"&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;9 对比&lt;/h2&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;&lt;/th&gt;
+&lt;th&gt;FA1&lt;/th&gt;
+&lt;th&gt;FA2&lt;/th&gt;
+&lt;th&gt;FA3&lt;/th&gt;
+&lt;th&gt;FA4&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;目标硬件&lt;/td&gt;
+&lt;td&gt;A100&lt;/td&gt;
+&lt;td&gt;A100 / H100&lt;/td&gt;
+&lt;td&gt;H100&lt;/td&gt;
+&lt;td&gt;B200 / GB200 / B300&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;循环顺序（前向）&lt;/td&gt;
+&lt;td&gt;外 KV、内 Q&lt;/td&gt;
+&lt;td&gt;外 Q、内 KV&lt;/td&gt;
+&lt;td&gt;外 Q、内 KV&lt;/td&gt;
+&lt;td&gt;外 Q（每 CTA 两个 Q 块）、内 KV&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;并行维度&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(B\times H\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(T_r\times B\times H\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;同 FA2 + warp 特化&lt;/td&gt;
+&lt;td&gt;同 FA2 + 角色特化 + 2-CTA cluster&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;累加器位置&lt;/td&gt;
+&lt;td&gt;寄存器 / HBM 往返&lt;/td&gt;
+&lt;td&gt;寄存器&lt;/td&gt;
+&lt;td&gt;寄存器&lt;/td&gt;
+&lt;td&gt;TMEM&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;数据搬运&lt;/td&gt;
+&lt;td&gt;同步 load&lt;/td&gt;
+&lt;td&gt;同步 / &lt;code&gt;cp.async&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;TMA（生产者 warp）&lt;/td&gt;
+&lt;td&gt;TMA（load warp）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;MMA&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;mma.sync&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;mma.sync&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;WGMMA（async）&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;tcgen05.mma&lt;/code&gt;（async，可 2-CTA）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;softmax 与 MMA 重叠&lt;/td&gt;
+&lt;td&gt;否&lt;/td&gt;
+&lt;td&gt;否&lt;/td&gt;
+&lt;td&gt;ping-pong + WG 内流水&lt;/td&gt;
+&lt;td&gt;两个 Q 块 ping-pong + 专门 correction WG&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;exp&lt;/td&gt;
+&lt;td&gt;MUFU&lt;/td&gt;
+&lt;td&gt;MUFU&lt;/td&gt;
+&lt;td&gt;MUFU&lt;/td&gt;
+&lt;td&gt;MUFU + FMA 多项式&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;rescale&lt;/td&gt;
+&lt;td&gt;每块，且每块归一化&lt;/td&gt;
+&lt;td&gt;每块，最后归一化&lt;/td&gt;
+&lt;td&gt;每块&lt;/td&gt;
+&lt;td&gt;条件触发（阈值 &lt;span class="math"&gt;\(\tau\)&lt;/span&gt;）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;低精度&lt;/td&gt;
+&lt;td&gt;—&lt;/td&gt;
+&lt;td&gt;—&lt;/td&gt;
+&lt;td&gt;FP8 + 块量化 + Hadamard&lt;/td&gt;
+&lt;td&gt;BF16；block-scaled 低精度（生态）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;实现语言&lt;/td&gt;
+&lt;td&gt;CUDA C++&lt;/td&gt;
+&lt;td&gt;CUDA C++ / CUTLASS&lt;/td&gt;
+&lt;td&gt;CUTLASS 3 / CuTe&lt;/td&gt;
+&lt;td&gt;CuTeDSL（Python）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;代表性能&lt;/td&gt;
+&lt;td&gt;25–40% 峰值&lt;/td&gt;
+&lt;td&gt;50–73% 峰值&lt;/td&gt;
+&lt;td&gt;~740 TFLOPS FP16&lt;/td&gt;
+&lt;td&gt;~1600 TFLOPS BF16&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;hr&gt;
+&lt;h2&gt;10 讨论与展望&lt;/h2&gt;
+&lt;p&gt;&lt;strong&gt;数学上&lt;/strong&gt;，整个 FA 体系只建立在两个事实上：(1) softmax 的状态 &lt;span class="math"&gt;\((m,\ell,\tilde O)\)&lt;/span&gt; 在 &lt;span class="math"&gt;\(\oplus\)&lt;/span&gt; 下构成交换幺半群（式 3.10），所以任意分块、任意归约顺序都精确；(2) 反向的行和项满足 &lt;span class="math"&gt;\(D_i=dO_i\cdot O_i\)&lt;/span&gt;（式 4.6），所以反向也能分块。四代 FA 都没有改变这两条，改变的只是&lt;strong&gt;计算的时空排布&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;工程上&lt;/strong&gt;，核心原则一直是两条：&lt;strong&gt;让数据停在离计算最近的存储层级&lt;/strong&gt;（HBM → SMEM → 寄存器 → TMEM），以及&lt;strong&gt;让不同的硬件单元同时工作&lt;/strong&gt;（TMA、tensor core、MUFU、FMA、原子单元）。FA3 的 warp 特化和 FA4 的角色特化，本质上都是把一个 kernel 写成多个异步协作的小程序。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;演化逻辑&lt;/strong&gt;可以用式 (6.1)、(7.2) 量化：每一代 tensor core 的吞吐增长都远快于 MUFU 和 SMEM 带宽，&lt;span class="math"&gt;\(R\)&lt;/span&gt; 和 &lt;span class="math"&gt;\(\mathcal I_{\text{smem}}\)&lt;/span&gt; 的需求每代翻倍。FA1 解决 HBM，FA2 解决“别让 tensor core 闲着”，FA3 解决“异步与重叠”，FA4 解决“tensor core 太快后，exp 和共享内存成了新短板”。下一代多半还是这个套路，由下一代硬件里增长最慢的单元决定。可以预见的方向包括：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;进一步减少 exp&lt;/strong&gt;：更激进的多项式/查表混合，或者在低精度 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 下直接用更低阶的近似；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;更低精度的 attention&lt;/strong&gt;：block-scaled FP8/FP4 的 &lt;span class="math"&gt;\(QK^\top\)&lt;/span&gt; 与 &lt;span class="math"&gt;\(PV\)&lt;/span&gt;，需要同时控制量化误差与 softmax 的动态范围；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;反向的确定性与原子加&lt;/strong&gt;：两向归约（式 4.11）在更大的 cluster 和更大的块上如何安排，以及确定性反向（不依赖原子加顺序）的代价；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;与稀疏/压缩 attention 的结合&lt;/strong&gt;：块稀疏（MoBA/NSA/DSA）本质上是改变式 (3.15) 中哪些块被跳过，FA 风格的 kernel 仍然是它们的执行底座。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h2&gt;11 参考文献&lt;/h2&gt;
+&lt;p&gt;&lt;strong&gt;FlashAttention 系列&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Dao, Fu, Ermon, Rudra, Ré. FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness. NeurIPS 2022.&lt;/li&gt;
+&lt;li&gt;Dao. FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning. ICLR 2024 (arXiv 2023).&lt;/li&gt;
+&lt;li&gt;Shah, Bikshandi, Zhang, Thakkar, Ramani, Dao. FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision. NeurIPS 2024.&lt;/li&gt;
+&lt;li&gt;Zadouri, Hoehnerbach, Shah, Liu, Thakkar, Dao. FlashAttention-4: Algorithm and Kernel Pipelining Co-Design for Asymmetric Hardware Scaling. 2026.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;Online softmax 与相关算法&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Milakov, Gimelshein. Online Normalizer Calculation for Softmax. 2018.&lt;/li&gt;
+&lt;li&gt;Rabe, Staats. Self-attention Does Not Need &lt;span class="math"&gt;\(O(n^2)\)&lt;/span&gt; Memory. 2021.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;推理与分布式&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Dao, Haziza, Massa, Sizov. Flash-Decoding for Long-Context Inference. 2023.&lt;/li&gt;
+&lt;li&gt;Kwon et al. Efficient Memory Management for Large Language Model Serving with PagedAttention. SOSP 2023.&lt;/li&gt;
+&lt;li&gt;Ye et al. FlashInfer: Efficient and Customizable Attention Engine for LLM Inference Serving. 2025.&lt;/li&gt;
+&lt;li&gt;Liu, Zaharia, Abbeel. Ring Attention with Blockwise Transformers for Near-Infinite Context. 2023.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;编程框架与硬件&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Dong, Feng, Guessous, Liang, He. Flex Attention: A Programming Model for Generating Optimized Attention Kernels. 2024；PyTorch FlexAttention FA4 后端博客，2026.&lt;/li&gt;
+&lt;li&gt;NVIDIA. CUTLASS / CuTe and CuTe DSL documentation.&lt;/li&gt;
+&lt;li&gt;NVIDIA. Hopper (H100) and Blackwell (B200) architecture whitepapers; PTX ISA (&lt;code&gt;wgmma&lt;/code&gt;, &lt;code&gt;tcgen05&lt;/code&gt;).&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;量化&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Ashkboos et al. QuaRot: Outlier-Free 4-Bit Inference in Rotated LLMs. 2024（incoherent processing / Hadamard 旋转）.&lt;/li&gt;
+&lt;li&gt;Chee, Cai, Kuleshov, De Sa. QuIP: 2-Bit Quantization of Large Language Models With Guarantees. NeurIPS 2023.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;script type="text/javascript"&gt;if (!document.getElementById('mathjaxscript_pelican_#%@#$@#')) {
+    var align = "center",
+        indent = "0em",
+        linebreak = "false";
+
+    if (false) {
+        align = (screen.width &lt; 768) ? "left" : align;
+        indent = (screen.width &lt; 768) ? "0em" : indent;
+        linebreak = (screen.width &lt; 768) ? 'true' : linebreak;
+    }
+
+    var mathjaxscript = document.createElement('script');
+    mathjaxscript.id = 'mathjaxscript_pelican_#%@#$@#';
+    mathjaxscript.type = 'text/javascript';
+    mathjaxscript.src = 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.3/latest.js?config=TeX-AMS-MML_HTMLorMML';
+
+    var configscript = document.createElement('script');
+    configscript.type = 'text/x-mathjax-config';
+    configscript[(window.opera ? "innerHTML" : "text")] =
+        "MathJax.Hub.Config({" +
+        "    config: ['MMLorHTML.js']," +
+        "    TeX: { extensions: ['AMSmath.js','AMSsymbols.js','noErrors.js','noUndefined.js','color.js'], equationNumbers: { autoNumber: 'none' } }," +
+        "    jax: ['input/TeX','input/MathML','output/HTML-CSS']," +
+        "    extensions: ['tex2jax.js','mml2jax.js','MathMenu.js','MathZoom.js']," +
+        "    displayAlign: '"+ align +"'," +
+        "    displayIndent: '"+ indent +"'," +
+        "    showMathMenu: true," +
+        "    messageStyle: 'normal'," +
+        "    tex2jax: { " +
+        "        inlineMath: [ ['\\\\(','\\\\)'] ], " +
+        "        displayMath: [ ['$$','$$'] ]," +
+        "        processEscapes: true," +
+        "        preview: 'TeX'," +
+        "    }, " +
+        "    'HTML-CSS': { " +
+        "        availableFonts: ['STIX', 'TeX']," +
+        "        preferredFont: 'STIX'," +
+        "        styles: { '.MathJax_Display, .MathJax .mo, .MathJax .mi, .MathJax .mn': {color: 'inherit ! important'} }," +
+        "        linebreaks: { automatic: "+ linebreak +", width: '90% container' }," +
+        "    }, " +
+        "}); " +
+        "if ('default' !== 'default') {" +
+            "MathJax.Hub.Register.StartupHook('HTML-CSS Jax Ready',function () {" +
+                "var VARIANT = MathJax.OutputJax['HTML-CSS'].FONTDATA.VARIANT;" +
+                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
+                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
+                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
+                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
+            "});" +
+            "MathJax.Hub.Register.StartupHook('SVG Jax Ready',function () {" +
+                "var VARIANT = MathJax.OutputJax.SVG.FONTDATA.VARIANT;" +
+                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
+                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
+                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
+                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
+            "});" +
+        "}";
+
+    (document.body || document.getElementsByTagName('head')[0]).appendChild(configscript);
+    (document.body || document.getElementsByTagName('head')[0]).appendChild(mathjaxscript);
+}
+&lt;/script&gt;</content><category term="Python"></category><category term="LLM"></category><category term="attention"></category><category term="FlashAttention"></category><category term="GPU"></category><category term="CUDA"></category><category term="kernel"></category></entry><entry><title>开源大语言模型的长上下文注意力机制综述：从 Softmax Attention 到稀疏、压缩与线性记忆</title><link href="/pages/2026/10/10/kai-yuan-da-yu-yan-mo-xing-de-chang-shang-xia-wen-zhu-yi-li-ji-zhi-zong-shu-cong-softmax-attention-dao-xi-shu-ya-suo-yu-xian-xing-ji-yi/" rel="alternate"></link><published>2026-10-10T00:00:00-05:00</published><updated>2026-10-10T00:00:00-05:00</updated><author><name>Huiming Song</name></author><id>tag:None,2026-10-10:/pages/2026/10/10/kai-yuan-da-yu-yan-mo-xing-de-chang-shang-xia-wen-zhu-yi-li-ji-zhi-zong-shu-cong-softmax-attention-dao-xi-shu-ya-suo-yu-xian-xing-ji-yi/</id><summary type="html">&lt;p&gt;&lt;img alt="roadmap" src="/figures/20261010_survey_attention__taxonomy.svg"&gt;&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;&lt;strong&gt;摘要.&lt;/strong&gt; 2023 年开源大语言模型（LLM）的上下文窗口普遍为 4K–8K tokens，2024 年进入 128K，到 2025–2026 年，DeepSeek-V4、MiniMax-M3、Kimi Linear、Qwen3.5 等模型已经把原生或可用 …&lt;/p&gt;&lt;/blockquote&gt;</summary><content type="html">&lt;p&gt;&lt;img alt="roadmap" src="/figures/20261010_survey_attention__taxonomy.svg"&gt;&lt;/p&gt;
 &lt;blockquote&gt;
@@ -17848,332 +18972,4 @@ print(&amp;quot;The fitting result from gradient descent is beta0 = %.2f, beta1 
     (document.body || document.getElementsByTagName('head')[0]).appendChild(configscript);
     (document.body || document.getElementsByTagName('head')[0]).appendChild(mathjaxscript);
 }
-&lt;/script&gt;</content><category term="python"></category><category term="python"></category><category term="deep learning"></category><category term="data mining"></category></entry><entry><title>Tensorflow简介--05: Multivariate Regression with Stochastic Gradient Descent</title><link href="/pages/2017/05/06/tensorflowjian-jie-05-multivariate-regression-with-stochastic-gradient-descent/" rel="alternate"></link><published>2017-05-06T00:00:00-05:00</published><updated>2017-05-06T00:00:00-05:00</updated><author><name>Huiming Song</name></author><id>tag:None,2017-05-06:/pages/2017/05/06/tensorflowjian-jie-05-multivariate-regression-with-stochastic-gradient-descent/</id><summary type="html">&lt;p&gt;在&lt;a href="http://songhuiming.github.io/pages/2017/02/26/tensorflowjian-jie-03/"&gt;3&lt;/a&gt;中我们介绍了怎么使用&lt;code&gt;TensorFlow&lt;/code&gt;做多元回归。本文使用一个图文结合的具体例子详细说明怎么做。下一篇我们将会沿用&lt;a href="http://songhuiming.github.io/pages/2017/03/05/tensorflowjian-jie-04/"&gt;4&lt;/a&gt;中所说的办法介绍怎么做logistic regression.做线性回归和logistic regression不是&lt;code&gt;tf&lt;/code&gt;的特长。&lt;code&gt;tf&lt;/code&gt;的特长是用各种神经网络做深度学习。我们将会在后几篇陆续介绍。&lt;/p&gt;</summary><content type="html">&lt;p&gt;尽管&lt;code&gt;TenforFlow(tf)&lt;/code&gt;最主要的功能是进行深度学习,包括&lt;a href="https://en.wikipedia.org/wiki/Convolutional_neural_network"&gt;卷积神经网络(CNN)&lt;/a&gt;,&lt;a href="https://en.wikipedia.org/wiki/Recurrent_neural_network"&gt;循环神经网络(RNN)&lt;/a&gt;和&lt;a href="https://en.wikipedia.org/wiki/Deep_learning"&gt;深度神经网络(DNN)&lt;/a&gt;等等。但是作为一个深度学习框架，其也提供了进行一般统计学习和优化的工具。前面(&lt;a href="http://songhuiming.github.io/pages/2017/02/26/tensorflowjian-jie-01/"&gt;1&lt;/a&gt;, &lt;a href="http://songhuiming.github.io/pages/2017/02/26/tensorflowjian-jie-02/"&gt;2&lt;/a&gt;, &lt;a href="http://songhuiming.github.io/pages/2017/02/26/tensorflowjian-jie-03/"&gt;3&lt;/a&gt;, &lt;a href="http://songhuiming.github.io/pages/2017/03/05/tensorflowjian-jie-04/"&gt;4&lt;/a&gt;)我们已经介绍了&lt;code&gt;tf&lt;/code&gt;的基本设置和各个命令的含义。下面我们使用一个例子来展示怎么使用&lt;code&gt;tf&lt;/code&gt;来进行多元回归拟合数据。具体的说，用一个例子来说明怎么借助&lt;code&gt;tf&lt;/code&gt;的&lt;code&gt;Stochastic Gradient Descent&lt;/code&gt;做多项式回归。下面的动图展示了拟合函数的参数(回归系数)在&lt;code&gt;tf&lt;/code&gt;经过多次迭代以后，拟合曲线渐渐逼近真实值的过程。&lt;/p&gt;
-&lt;p&gt;&lt;img alt="alt text" src="/figures/tf_multivar_regression.gif" title="Tensorflow fit result on different Epoch"&gt;&lt;/p&gt;
-&lt;p&gt;在使用&lt;code&gt;tf&lt;/code&gt;的时候，我们需要定义下面几个东西:&lt;/p&gt;
-&lt;pre&gt;&lt;code&gt;1. 输入和输出数据
-2. 定义参数
-3. 定义损失函数，以及使用什么办法来优化(比如下面使用随机梯度下降的办法)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;首先我们需要调用将要使用的一些packages:&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;import math,sys,os,numpy as np, pandas as pd, tensorflow as tf
-from matplotlib import pyplot as plt, rcParams, animation, rc, style
-from __future__ import print_function, division
-from ipywidgets import interact, interactive, fixed
-from ipywidgets.widgets import *
-
-%precision 4
-np.set_printoptions(precision=4, linewidth=100)
-
-style.use('ggplot')
-%matplotlib inline
-plt.rcParams['figure.figsize'] = (12, 9)
-rc('animation', html='html5')
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;我们的目的是使用&lt;code&gt;tf&lt;/code&gt;来进行多元回归(这个例子是多项式)。首先我们需要模拟产生一个样本数据：&lt;span class="math"&gt;\(X\)&lt;/span&gt;是0到9上的均匀分布的点，&lt;span class="math"&gt;\(Y\)&lt;/span&gt;是&lt;span class="math"&gt;\(X\)&lt;/span&gt;的多项式函数， &lt;span class="math"&gt;\(y = -50 + 30 \cdot x - 12 \cdot x^2 + x^3 + \epsilon\)&lt;/span&gt;. &lt;span class="math"&gt;\(X\)&lt;/span&gt;和&lt;span class="math"&gt;\(Y\)&lt;/span&gt;的关系见下图。&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;np.random.seed(99)
-x = np.linspace(0, 9, 100)[:, np.newaxis]
-y =  np.polyval([1, -12, 30, -50], x) + np.random.randn(100, 1)
-
-plt.plot(x, y)
-plt.xlabel('X')
-h = plt.ylabel('Y')
-h.set_rotation(0)
-plt.title(&amp;quot;$y=x^3 - 12 x^2 + 30 x - 50 + \epsilon$&amp;quot;)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;&lt;img alt="png" src="/figures/20170505_tf_multivar_regression_01.png"&gt;&lt;/p&gt;
-&lt;p&gt;做多项式回归的时候选择基函数为&lt;span class="math"&gt;\([1, \space x, \space x^2, \space x^3 ]\)&lt;/span&gt;,python中可以使用&lt;code&gt;np.power(x, range(4))&lt;/code&gt;得到。因为随机梯度下降的时候梯度跟&lt;span class="math"&gt;\(X\)&lt;/span&gt;的值有关系，所以我们需要对&lt;span class="math"&gt;\(X\)&lt;/span&gt;的每一列进行标准化让所有的&lt;span class="math"&gt;\(X\)&lt;/span&gt;的值处在同样的尺度下。&lt;/p&gt;
-&lt;p&gt;数据标准化的一个办法是所有的值(我们的例子中是每一列数据)减去均值，除以方差 &lt;/p&gt;
-&lt;div class="math"&gt;$$ X^{normalized} = \frac{X - \mu(X)}{\sigma(X)}$$&lt;/div&gt;
-&lt;p&gt; &lt;code&gt;numpy&lt;/code&gt;对应的code是&lt;code&gt;(x - x.mean(axis = 0)) / x.std(axis = 0)&lt;/code&gt;.&lt;/p&gt;
-&lt;p&gt;另一个办法是每一列数据除以最大值。因为我们的&lt;span class="math"&gt;\(X\)&lt;/span&gt;都大于0，所以这样做的结果就是把所有的&lt;span class="math"&gt;\(X\)&lt;/span&gt;变换到&lt;span class="math"&gt;\([0, 1]\)&lt;/span&gt;区间上。&lt;code&gt;numpy&lt;/code&gt;对应的code是&lt;code&gt;x / np.max(x, axis = 0)&lt;/code&gt;.&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;pol_order = 4
-x = np.power(x, range(pol_order))
-
-def normalized_(x):
-    return (x - x.mean(axis = 0)) / x.std(axis = 0)
-
-def normalized(x):
-    l = len(x)
-    return np.concatenate((np.ones(l).reshape(l, 1), normalized_(x[:, 1:])), axis = 1)
-
-x = normalized(x)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;normalized过的&lt;span class="math"&gt;\(X\)&lt;/span&gt;和&lt;span class="math"&gt;\(Y\)&lt;/span&gt;的关系为&lt;/p&gt;
-&lt;p&gt;&lt;img alt="png" src="/figures/20170505_tf_multivar_regression_02.png"&gt;&lt;/p&gt;
-&lt;p&gt;把上面定义好的data分为training和test两部分：&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;np.random.seed(99)
-order = np.random.permutation(len(x))
-portion = 20
-test_x = x[order[:portion]]
-test_y = y[order[:portion]]
-train_x = x[order[portion:]]
-train_y = y[order[portion:]]
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;下面开始定义模型。&lt;code&gt;tf&lt;/code&gt;通过数据流程图来定义模型，然后编译执行。&lt;/p&gt;
-&lt;p&gt;我们从定义输入(实际值)输出开始。如前所述，这是通过占位符(placehold)来定义.placehold有两个必须的参数，第一个是数据类型，通常为浮点类型(float).第二个是输入输出的数据的维度。假如我们的输入X是一个(m, n)维的矩阵，我们可以把第二个参数定义为[m, n]。我们用[&lt;code&gt;None&lt;/code&gt; n]来表示待定的维度，这样我们可以使用&lt;code&gt;batch&lt;/code&gt;来部分的输入数据，而不是全部m个数据。这样做的原因是如果m很大，机器的内存可能处理不了。这时候把数据分为很多batch，每次输入部分的数据(一个batch)来拟合，保证内存不会溢出。我们还可以添加第三个参数&lt;code&gt;name&lt;/code&gt;，用来在&lt;code&gt;TensorBoard&lt;/code&gt;中展示名字。&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;with tf.name_scope(&amp;quot;Input/Output&amp;quot;):
-    inputs = tf.placeholder(tf.float32, [None, pol_order], name=&amp;quot;X&amp;quot;)
-    outputs = tf.placeholder(tf.float32, [None, 1], name=&amp;quot;Yhat&amp;quot;)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;接下来定义模型表达式。模型的参数变量通过&lt;code&gt;tf.Variable&lt;/code&gt;来定义，跟&lt;code&gt;tf.placehold&lt;/code&gt;的定义很相似，不同的地方在于&lt;code&gt;tf.Variable&lt;/code&gt;的值会随着拟合而发生变化。线性模型的表达式为&lt;span class="math"&gt;\(Y=X \times W\)&lt;/span&gt;。所以参数W的维度与X的列数相等。矩阵X和W相乘由&lt;code&gt;tf.matmul&lt;/code&gt;定义。&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;with tf.name_scope(&amp;quot;Model&amp;quot;):
-    W = tf.Variable(tf.zeros([pol_order, 1], dtype=tf.float32), name=&amp;quot;W&amp;quot;)
-    y = tf.matmul(inputs, W)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;最后定义损失函数和它的最优化函数。通常对线性回归模型我们都是要最小化均方误差。损失函数定义为平方损失&lt;span class="math"&gt;\(L = \sum_{i=1}^{n}(y_i - f(x_{i}|W)) ^2\)&lt;/span&gt;。 把回归函数写成矩阵的形式为&lt;span class="math"&gt;\(Y = X \cdot W\)&lt;/span&gt;，那么损失函数也可以表达为矩阵相乘&lt;span class="math"&gt;\(L = (Y - XW)'(Y-XW)\)&lt;/span&gt;. 要最小化损失函数，我们首先求解出梯度为&lt;/p&gt;
-&lt;div class="math"&gt;$$ \begin{aligned}
- \frac{\partial L}{\partial W}  &amp;amp; = \frac{\partial ( (Y - XW)'(Y-XW))}{\partial W}  \\\\
- &amp;amp; = \frac{\partial (Y'Y - 2W'X'Y  + W'X'XW)}{\partial W} \\\\
- &amp;amp;= -2X'(Y - XW)
-\end{aligned}$$&lt;/div&gt;
-&lt;p&gt;&lt;code&gt;tf&lt;/code&gt;(包括&lt;code&gt;sklearn&lt;/code&gt;)都是通过数值办法来最小化损失函数的，而不是通过解析解，尽管我们知道对线性模型回归参数&lt;span class="math"&gt;\(W\)&lt;/span&gt;参在解析解&lt;span class="math"&gt;\(\hat{W} = (X'X)^{-1}X'Y\)&lt;/span&gt;. 具体就是让W每次沿着它的梯度方向变化一点点(learning rate),然后反复迭代，直到达到我们的收敛条件或者停止条件。在第一篇中我们介绍过梯度下降的原理：假如损失函数是一座山，我们现在站在山坡上朝四周看看，然后找一个方向能让我们走一点点路但是下降的最快，那个方向就是梯度的方向。&lt;/p&gt;
-&lt;p&gt;&lt;code&gt;tf&lt;/code&gt;提供了很多最优化(不同的梯度下降)的办法，参见&lt;a href="https://www.tensorflow.org/api_guides/python/train#Optimizers"&gt;Optimizers&lt;/a&gt;.对某些数据使用梯度下降的时候会出现鞍点，导致&lt;code&gt;GradientDescentOptimizer&lt;/code&gt;可能会找不到最优点或者只是local的最优点。这时应该尝试别的最优化的办法。在我们的例子中，&lt;code&gt;GradientDescentOptimizer&lt;/code&gt;找不到最优解， 但是&lt;code&gt;AdamOptimizer&lt;/code&gt;可以找到最优解。&lt;/p&gt;
-&lt;p&gt;&lt;code&gt;learning rate&lt;/code&gt;的参数设置为&lt;code&gt;trainable=False&lt;/code&gt;表示每次迭代的时候&lt;code&gt;learning rate&lt;/code&gt;本身不变化。&lt;code&gt;learning rate&lt;/code&gt;太小会导致迭代步骤太多，计算所需要的时间就会很长。&lt;code&gt;learning rate&lt;/code&gt;太大也会有问题：在你将要靠近最优点的时候，因为下一步跨的太大，导致跨过了最优点(overshoot)。比较好的办法是：刚开始迭代的时候&lt;code&gt;learning rate&lt;/code&gt;可以大一些，然后随着渐渐靠近最优点，&lt;code&gt;learning rate&lt;/code&gt;应该渐渐减小。&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;with tf.name_scope(&amp;quot;SGD&amp;quot;):
-    learning_rate = tf.Variable(0.5, trainable=False)
-    cost_op = tf.reduce_mean(tf.pow(y-outputs, 2))
-    train_op = tf.train.AdamOptimizer(learning_rate).minimize(cost_op)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;到此为止我们已经准备好了计算流程图，下面我们开始定义对话(&lt;code&gt;session&lt;/code&gt;)来执行数据流程图。数据流程图中的每个节点(&lt;code&gt;operation&lt;/code&gt; or &lt;code&gt;op&lt;/code&gt;)在计算过程当中会获得&lt;code&gt;tensor&lt;/code&gt;，每个&lt;code&gt;tensor&lt;/code&gt;是一个多为数组。对话将图的&lt;code&gt;op&lt;/code&gt;分到cpu或者gpu进行计算。计算完后以&lt;code&gt;tensor&lt;/code&gt;返回，在python中其类型为&lt;code&gt;np.ndarray&lt;/code&gt;。&lt;/p&gt;
-&lt;pre&gt;&lt;code&gt;1. `sess.as_default()`定义了默认对话, `sess.run()` 和 `sess.eval()` 只能在这个对话下面执行
-2. `sess.run()`如果执行`operation`的话(比如`cost_op`)，需要提供输入值`feed_dict={inputs: train_x, outputs: train_y}`
-3. 对tensor来说，`tensor.eval()` == `sess.run(tensor)`
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;tolerance = 1e-5
-
-epochs = 1
-last_cost = 0
-alpha = 0.3
-max_epochs = 50000
-
-sess = tf.Session() # default session
-
-# make default session, run() and eval() should be executed in this session
-with sess.as_default(): 
-    init = tf.initialize_all_variables()
-    sess.run(init)
-    sess.run(tf.assign(learning_rate, alpha))
-    while True:
-        sess.run(train_op, feed_dict={inputs: train_x, outputs: train_y})
-
-        if epochs%100==0:
-            cost = sess.run(cost_op, feed_dict={inputs: train_x, outputs: train_y})
-            print (&amp;quot;Epoch: %d - Error: %.4f&amp;quot; %(epochs, cost))
-
-            if abs(last_cost - cost) &amp;lt; tolerance or epochs &amp;gt; max_epochs:
-                print (&amp;quot;Stop Criteria Reached. Break!&amp;quot;)
-                break
-            last_cost = cost
-
-        epochs += 1
-
-    w = W.eval()  # fetch the value of tensor
-    print (&amp;quot;w =&amp;quot;, w)
-    print (&amp;quot;Test Cost =&amp;quot;, sess.run(cost_op, feed_dict={inputs: test_x, outputs: test_y}))
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code&gt;Epoch: 100 - Error: 1110.4116
-Epoch: 200 - Error: 321.6223
-Epoch: 300 - Error: 167.4508
-Epoch: 400 - Error: 144.2539
-Epoch: 500 - Error: 135.3392
-Epoch: 600 - Error: 126.8727
-Epoch: 700 - Error: 118.1265
-Epoch: 800 - Error: 109.2254
-Epoch: 900 - Error: 100.3067
-Epoch: 1000 - Error: 91.4902
-Epoch: 1100 - Error: 82.8799
-Epoch: 1200 - Error: 74.5638
-Epoch: 1300 - Error: 66.6154
-Epoch: 1400 - Error: 59.0937
-Epoch: 1500 - Error: 52.0441
-Epoch: 1600 - Error: 45.4990
-Epoch: 1700 - Error: 39.4793
-Epoch: 1800 - Error: 33.9944
-Epoch: 1900 - Error: 29.0440
-Epoch: 2000 - Error: 24.6189
-Epoch: 2100 - Error: 20.7023
-Epoch: 2200 - Error: 17.2708
-Epoch: 2300 - Error: 14.2958
-Epoch: 2400 - Error: 11.7446
-Epoch: 2500 - Error: 9.5815
-Epoch: 2600 - Error: 7.7693
-Epoch: 2700 - Error: 6.2698
-Epoch: 2800 - Error: 5.0450
-Epoch: 2900 - Error: 4.0584
-Epoch: 3000 - Error: 3.2750
-Epoch: 3100 - Error: 2.6623
-Epoch: 3200 - Error: 2.1907
-Epoch: 3300 - Error: 1.8338
-Epoch: 3400 - Error: 1.5684
-Epoch: 3500 - Error: 1.3748
-Epoch: 3600 - Error: 1.2362
-Epoch: 3700 - Error: 1.1391
-Epoch: 3800 - Error: 1.0725
-Epoch: 3900 - Error: 1.0279
-Epoch: 4000 - Error: 0.9986
-Epoch: 4100 - Error: 0.9800
-Epoch: 4200 - Error: 0.9685
-Epoch: 4300 - Error: 0.9615
-Epoch: 4400 - Error: 0.9574
-Epoch: 4500 - Error: 0.9551
-Epoch: 4600 - Error: 0.9538
-Epoch: 4700 - Error: 0.9531
-Epoch: 4800 - Error: 0.9528
-Epoch: 4900 - Error: 0.9526
-Epoch: 5000 - Error: 0.9525
-Epoch: 5100 - Error: 0.9525
-Epoch: 5200 - Error: 0.9525
-Epoch: 5300 - Error: 0.9525
-Stop Criteria Reached. Break!
-w = [[ -56.3677]
- [  78.7995]
- [-293.1844]
- [ 209.9559]]
-Test Cost = 1.12171
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;最终，损失函数在training上面收敛到0.9525，循环达到了停止的条件。这时候损失函数在test上的值为1.12177&lt;/p&gt;
-&lt;p&gt;最后的拟合函数为 &lt;/p&gt;
-&lt;div class="math"&gt;$$ y = -56.3677 + 78.8013 \cdot x - 293.1888 \cdot x^2  + 209.9586 \cdot x^3$$&lt;/div&gt;
-&lt;p&gt;用于拟合的数据的前5行为&lt;/p&gt;
-&lt;div&gt;
-&lt;table border="1" class="dataframe"&gt;
-  &lt;thead&gt;
-    &lt;tr style="text-align: right;"&gt;
-      &lt;th&gt;&lt;/th&gt;
-      &lt;th&gt;y&lt;/th&gt;
-      &lt;th&gt;x_0&lt;/th&gt;
-      &lt;th&gt;x_1&lt;/th&gt;
-      &lt;th&gt;x_2&lt;/th&gt;
-      &lt;th&gt;x_3&lt;/th&gt;
-    &lt;/tr&gt;
-  &lt;/thead&gt;
-  &lt;tbody&gt;
-    &lt;tr&gt;
-      &lt;th&gt;0&lt;/th&gt;
-      &lt;td&gt;-32.780156&lt;/td&gt;
-      &lt;td&gt;1.0&lt;/td&gt;
-      &lt;td&gt;1.645531&lt;/td&gt;
-      &lt;td&gt;2.074123&lt;/td&gt;
-      &lt;td&gt;2.392560&lt;/td&gt;
-    &lt;/tr&gt;
-    &lt;tr&gt;
-      &lt;th&gt;1&lt;/th&gt;
-      &lt;td&gt;-40.784224&lt;/td&gt;
-      &lt;td&gt;1.0&lt;/td&gt;
-      &lt;td&gt;-1.576245&lt;/td&gt;
-      &lt;td&gt;-1.106391&lt;/td&gt;
-      &lt;td&gt;-0.877834&lt;/td&gt;
-    &lt;/tr&gt;
-    &lt;tr&gt;
-      &lt;th&gt;2&lt;/th&gt;
-      &lt;td&gt;-59.082880&lt;/td&gt;
-      &lt;td&gt;1.0&lt;/td&gt;
-      &lt;td&gt;-0.155892&lt;/td&gt;
-      &lt;td&gt;-0.426134&lt;/td&gt;
-      &lt;td&gt;-0.551511&lt;/td&gt;
-    &lt;/tr&gt;
-    &lt;tr&gt;
-      &lt;th&gt;3&lt;/th&gt;
-      &lt;td&gt;-73.715893&lt;/td&gt;
-      &lt;td&gt;1.0&lt;/td&gt;
-      &lt;td&gt;0.155892&lt;/td&gt;
-      &lt;td&gt;-0.124437&lt;/td&gt;
-      &lt;td&gt;-0.313780&lt;/td&gt;
-    &lt;/tr&gt;
-    &lt;tr&gt;
-      &lt;th&gt;4&lt;/th&gt;
-      &lt;td&gt;-32.524330&lt;/td&gt;
-      &lt;td&gt;1.0&lt;/td&gt;
-      &lt;td&gt;-0.848747&lt;/td&gt;
-      &lt;td&gt;-0.900180&lt;/td&gt;
-      &lt;td&gt;-0.822070&lt;/td&gt;
-    &lt;/tr&gt;
-  &lt;/tbody&gt;
-&lt;/table&gt;
-&lt;/div&gt;
-
-&lt;p&gt;拟合函数的图像为&lt;/p&gt;
-&lt;p&gt;&lt;img alt="png" src="/figures/20170505_tf_multivar_regression_03.png"&gt;&lt;/p&gt;
-&lt;p&gt;&lt;img alt="alt text" src="/figures/tf_multivar_regression.gif" title="Tensorflow fit result on different Epoch"&gt;&lt;/p&gt;
-&lt;p&gt;最后说明的是，我们用多元线性回归的例子来演示怎么使用&lt;code&gt;tf&lt;/code&gt;. 对于这个问题，python的机器学习package &lt;code&gt;sklearn&lt;/code&gt; 可以提供更快捷的结果。&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;from sklearn import linear_model
-from sklearn.metrics import mean_squared_error
-
-reg = linear_model.LinearRegression()
-reg.fit(train_x, train_y)
-print (&amp;quot;The regression coefficient is %s&amp;quot; %(reg.coef_))
-
-print (&amp;quot;The MSE from sklearn is: %s&amp;quot; %(mean_squared_error(test_y, reg.predict(test_x))))
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code&gt;The regression coefficient is [[   0.       78.8177 -293.2297  209.9838]]
-The MSE from sklearn is: 1.12222708205
-&lt;/code&gt;&lt;/pre&gt;
-&lt;h3&gt;Reference&lt;/h3&gt;
-&lt;ol&gt;
-&lt;li&gt;&lt;a href="https://www.tensorflow.org/get_started/mnist/mechanics"&gt;TensorFlow Mechanics 101&lt;/a&gt;&lt;/li&gt;
-&lt;li&gt;&lt;a href="https://www.tensorflow.org/versions/r0.11/api_docs/python/client/session_management"&gt;Session management&lt;/a&gt;&lt;/li&gt;
-&lt;li&gt;&lt;a href="http://stackoverflow.com/questions/33610685/in-tensorflow-what-is-the-difference-between-session-run-and-tensor-eval"&gt;what is the difference between Session.run() and Tensor.eval()&lt;/a&gt;&lt;/li&gt;
-&lt;/ol&gt;
-&lt;script type="text/javascript"&gt;if (!document.getElementById('mathjaxscript_pelican_#%@#$@#')) {
-    var align = "center",
-        indent = "0em",
-        linebreak = "false";
-
-    if (false) {
-        align = (screen.width &lt; 768) ? "left" : align;
-        indent = (screen.width &lt; 768) ? "0em" : indent;
-        linebreak = (screen.width &lt; 768) ? 'true' : linebreak;
-    }
-
-    var mathjaxscript = document.createElement('script');
-    mathjaxscript.id = 'mathjaxscript_pelican_#%@#$@#';
-    mathjaxscript.type = 'text/javascript';
-    mathjaxscript.src = 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.3/latest.js?config=TeX-AMS-MML_HTMLorMML';
-
-    var configscript = document.createElement('script');
-    configscript.type = 'text/x-mathjax-config';
-    configscript[(window.opera ? "innerHTML" : "text")] =
-        "MathJax.Hub.Config({" +
-        "    config: ['MMLorHTML.js']," +
-        "    TeX: { extensions: ['AMSmath.js','AMSsymbols.js','noErrors.js','noUndefined.js','color.js'], equationNumbers: { autoNumber: 'none' } }," +
-        "    jax: ['input/TeX','input/MathML','output/HTML-CSS']," +
-        "    extensions: ['tex2jax.js','mml2jax.js','MathMenu.js','MathZoom.js']," +
-        "    displayAlign: '"+ align +"'," +
-        "    displayIndent: '"+ indent +"'," +
-        "    showMathMenu: true," +
-        "    messageStyle: 'normal'," +
-        "    tex2jax: { " +
-        "        inlineMath: [ ['\\\\(','\\\\)'] ], " +
-        "        displayMath: [ ['$$','$$'] ]," +
-        "        processEscapes: true," +
-        "        preview: 'TeX'," +
-        "    }, " +
-        "    'HTML-CSS': { " +
-        "        availableFonts: ['STIX', 'TeX']," +
-        "        preferredFont: 'STIX'," +
-        "        styles: { '.MathJax_Display, .MathJax .mo, .MathJax .mi, .MathJax .mn': {color: 'inherit ! important'} }," +
-        "        linebreaks: { automatic: "+ linebreak +", width: '90% container' }," +
-        "    }, " +
-        "}); " +
-        "if ('default' !== 'default') {" +
-            "MathJax.Hub.Register.StartupHook('HTML-CSS Jax Ready',function () {" +
-                "var VARIANT = MathJax.OutputJax['HTML-CSS'].FONTDATA.VARIANT;" +
-                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
-                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
-                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
-                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
-            "});" +
-            "MathJax.Hub.Register.StartupHook('SVG Jax Ready',function () {" +
-                "var VARIANT = MathJax.OutputJax.SVG.FONTDATA.VARIANT;" +
-                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
-                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
-                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
-                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
-            "});" +
-        "}";
-
-    (document.body || document.getElementsByTagName('head')[0]).appendChild(configscript);
-    (document.body || document.getElementsByTagName('head')[0]).appendChild(mathjaxscript);
-}
-&lt;/script&gt;</content><category term="python"></category><category term="python"></category><category term="tensorflow"></category><category term="deep learning"></category></entry></feed>
+&lt;/script&gt;</content><category term="python"></category><category term="python"></category><category term="deep learning"></category><category term="data mining"></category></entry></feed>
