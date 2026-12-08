@@ -1,5 +1,1615 @@
 <?xml version="1.0" encoding="utf-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom"><title>pydata: Huiming's learning notes</title><link href="/" rel="alternate"></link><link href="/feeds/all-en.atom.xml" rel="self"></link><id>/</id><updated>2026-11-26T00:00:00-06:00</updated><subtitle>Keep Looking, Don't Settle</subtitle><entry><title>FlashAttention：从 Online Softmax 分块计算到 FlashAttention-4</title><link href="/pages/2026/11/26/flashattention-quan-jie-cong-online-softmax-fen-kuai-ji-suan-dao-blackwell-shang-de-flashattention-4/" rel="alternate"></link><published>2026-11-26T00:00:00-06:00</published><updated>2026-11-26T00:00:00-06:00</updated><author><name>Huiming Song</name></author><id>tag:None,2026-11-26:/pages/2026/11/26/flashattention-quan-jie-cong-online-softmax-fen-kuai-ji-suan-dao-blackwell-shang-de-flashattention-4/</id><summary type="html">&lt;p&gt;&lt;img alt="roadmap" src="/figures/20261126_flash_attention_roadmap.svg"&gt;&lt;/p&gt;
+<feed xmlns="http://www.w3.org/2005/Atom"><title>pydata: Huiming's learning notes</title><link href="/" rel="alternate"></link><link href="/feeds/all-en.atom.xml" rel="self"></link><id>/</id><updated>2026-12-06T00:00:00-06:00</updated><subtitle>Keep Looking, Don't Settle</subtitle><entry><title>Amazon Ergo 模型架构解读：GQA + Sliding/Global 混合注意力 + 256 专家 MoE</title><link href="/pages/2026/12/06/amazon-ergo-mo-xing-jia-gou-jie-du/" rel="alternate"></link><published>2026-12-06T00:00:00-06:00</published><updated>2026-12-06T00:00:00-06:00</updated><author><name>shm</name></author><id>tag:None,2026-12-06:/pages/2026/12/06/amazon-ergo-mo-xing-jia-gou-jie-du/</id><summary type="html">&lt;p&gt;&lt;strong&gt;&lt;a href="#english-version"&gt;English Version&lt;/a&gt;&lt;/strong&gt; | &lt;strong&gt;&lt;a href="#chinese-version"&gt;Chinese Version 中文版&lt;/a&gt;&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;&lt;a id="english-version"&gt;&lt;/a&gt;&lt;/p&gt;
+&lt;h1&gt;English Version&lt;/h1&gt;
+&lt;p&gt;&lt;img alt="overview" src="/figures/20261205_00_amazon_ergo_attention.svg"&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Abstract. Amazon Ergo is an open-weight model released by Amazon FMR on 2026-12-01, aimed at software engineering and agent tasks: 1.1T total parameters, 55B active parameters, and a 1M-token context. Instead of DeepSeek-V3's MLA, it uses a more "plain" combination …&lt;/p&gt;&lt;/blockquote&gt;</summary><content type="html">&lt;p&gt;&lt;strong&gt;&lt;a href="#english-version"&gt;English Version&lt;/a&gt;&lt;/strong&gt; | &lt;strong&gt;&lt;a href="#chinese-version"&gt;Chinese Version 中文版&lt;/a&gt;&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;&lt;a id="english-version"&gt;&lt;/a&gt;&lt;/p&gt;
+&lt;h1&gt;English Version&lt;/h1&gt;
+&lt;p&gt;&lt;img alt="overview" src="/figures/20261205_00_amazon_ergo_attention.svg"&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Abstract. Amazon Ergo is an open-weight model released by Amazon FMR on 2026-12-01, aimed at software engineering and agent tasks: 1.1T total parameters, 55B active parameters, and a 1M-token context. Instead of DeepSeek-V3's MLA, it uses a more "plain" combination: GQA (64 Q heads / 8 KV heads) + a 3:1 mix of Sliding-Window (512) and Global attention (the Global layers use no positional encoding) + a 256-choose-8 MoE with 1 shared expert. It also has several less common details: the FFNs use ReLU² with no gate matrix; every expert's output goes through its own RMSNorm; the router uses sigmoid scores plus a bias for load balancing and multiplies the weights by &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; after selection; and every layer uses sandwich norm plus a variance-preserving residual gate. This analysis is based on Ergo's Python source code (&lt;code&gt;modeling_ergo.py&lt;/code&gt; and &lt;code&gt;configuration_ergo.py&lt;/code&gt; in HF transformers) and the &lt;code&gt;config.json&lt;/code&gt; in the HF model repository (Wolf et al., 2020; Amazon FMR, 2026), cross-checked against the tensor shapes in the safetensors weights. Amazon has not published a technical report for Ergo, so the structure and formulas in this post are read from the code and configuration, not taken from a paper.&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;hr&gt;
+&lt;h2&gt;0 Sources&lt;/h2&gt;
+&lt;p&gt;Amazon released Ergo with only a model card (README) and &lt;strong&gt;no technical report or paper&lt;/strong&gt;. The model card gives only a summary: "MoE, 256 experts with 8 selected plus 1 shared expert, 1.1T / 55B, 1M context". Everything more detailed in this post comes from the following sources:&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Source&lt;/th&gt;
+&lt;th&gt;Link&lt;/th&gt;
+&lt;th&gt;What it establishes&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;config.json&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;a href="https://huggingface.co/Amazon-FMR/Ergo/blob/main/config.json"&gt;Amazon-FMR/Ergo/config.json&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;All dimensions and hyperparameters: number of layers, hidden size, number of heads, window length, number of experts, scaling factor, etc.&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;configuration_ergo.py&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;a href="https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo"&gt;transformers/models/ergo&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;The official meaning of each field, plus rules not written in the config: which layers are Global (&lt;code&gt;layer_types&lt;/code&gt;), which are Dense (&lt;code&gt;mlp_layer_types&lt;/code&gt;), and that Global layers do not use RoPE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;modeling_ergo.py&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;same as above&lt;/td&gt;
+&lt;td&gt;The actual forward pass: fused QKV projection, QK-Norm, interleaved RoPE, ReLU², router, expert-output RMSNorm, sandwich norm, residual gate, and the precision of each module (fp32 / bf16)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;model.safetensors.index.json&lt;/code&gt; and shard headers&lt;/td&gt;
+&lt;td&gt;&lt;a href="https://huggingface.co/Amazon-FMR/Ergo/tree/main"&gt;Amazon-FMR/Ergo file list&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;The name, shape and dtype of every tensor, used to cross-check the conclusions above (e.g. layer 0 has only &lt;code&gt;up/down&lt;/code&gt;, layers 1–63 have 256 experts; how MXFP4 is packed)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;README.md&lt;/code&gt; (model card)&lt;/td&gt;
+&lt;td&gt;&lt;a href="https://huggingface.co/Amazon-FMR/Ergo"&gt;Amazon-FMR/Ergo&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;Total parameters, active parameters, context length and download size of each precision variant, used to check the parameter count in Section 8&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;Main conclusions of each section and where they come from in the source code:&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Conclusion&lt;/th&gt;
+&lt;th&gt;Source&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Layers 3, 7, …, 63 are Global; the rest are Sliding&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoConfig.__post_init__&lt;/code&gt;: &lt;code&gt;(layer_idx + 1) % global_attention_every_n_layers&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Global layers use no positional encoding (NoPE)&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoConfig.convert_rope_params_to_dict&lt;/code&gt;: &lt;code&gt;"full_attention": None&lt;/code&gt;; docstring of &lt;code&gt;global_attention_every_n_layers&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Layer 0 is a Dense FFN; layers 1–63 are MoE&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoConfig.__post_init__&lt;/code&gt;: &lt;code&gt;mlp_layer_types&lt;/code&gt;; &lt;code&gt;ErgoDecoderLayer.__init__&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Fused QKV projection + QK-Norm, with the norm applied before RoPE&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoAttention.__init__&lt;/code&gt; / &lt;code&gt;forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;RoPE is the interleaved variant that pairs adjacent dimensions; angles are computed in float64&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;rotate_half&lt;/code&gt;, &lt;code&gt;ErgoRotaryEmbedding.forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;The activation is ReLU² with no gate matrix&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoMLP&lt;/code&gt;, &lt;code&gt;ErgoSharedExpert&lt;/code&gt;, &lt;code&gt;ErgoExperts&lt;/code&gt;: &lt;code&gt;ACT2FN["relu2"]&lt;/code&gt;, only &lt;code&gt;up_proj&lt;/code&gt; / &lt;code&gt;down_proj&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Sigmoid scores, bias used only for expert selection, weights normalized then multiplied by &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoTopkRouter.forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Each expert's output goes through its own RMSNorm&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoExpertNorm&lt;/code&gt;, &lt;code&gt;ErgoExperts.forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Sandwich norm + residual gate (&lt;span class="math"&gt;\(g^2 + r^2 = 1\)&lt;/span&gt;)&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoDecoderLayer.forward&lt;/code&gt;, &lt;code&gt;ErgoResidualGate.forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Norms, gates, router and embedding stay in fp32&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoPreTrainedModel._keep_in_fp32_modules_strict&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;Two kinds of content are not read directly from the code, and are marked as such in the text. First, several config fields (&lt;code&gt;moe_latent_size&lt;/code&gt;, &lt;code&gt;source_tp_size&lt;/code&gt;, etc.) are not used by the HF code; their meaning is inferred from their names. Second, the explanations of "why it is designed this way" (e.g. where &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; comes from, and how the residual gate preserves variance) are derived from the formulas in the code and are not official statements from Amazon.&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;Contents&lt;/h2&gt;
+&lt;ol&gt;
+&lt;li&gt;Sources&lt;/li&gt;
+&lt;li&gt;Overview&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;config.json&lt;/code&gt;, field by field&lt;/li&gt;
+&lt;li&gt;Notation&lt;/li&gt;
+&lt;li&gt;Attention: GQA + QK-Norm + RoPE/NoPE&lt;/li&gt;
+&lt;li&gt;Layer layout: 3 Sliding followed by 1 Global, and the KV cache&lt;/li&gt;
+&lt;li&gt;MoE: sigmoid router + 256 ReLU² experts + a shared expert&lt;/li&gt;
+&lt;li&gt;Decoder layer: sandwich norm + residual gate&lt;/li&gt;
+&lt;li&gt;Parameter count and MXFP4&lt;/li&gt;
+&lt;li&gt;Comparison with DeepSeek-V3&lt;/li&gt;
+&lt;li&gt;Summary&lt;/li&gt;
+&lt;/ol&gt;
+&lt;hr&gt;
+&lt;h2&gt;1 Overview&lt;/h2&gt;
+&lt;p&gt;Ergo is still a decoder-only Transformer overall:&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\text{Token} \rightarrow \text{Embedding} \rightarrow
+\underbrace{[\text{Attention} \rightarrow \text{Dense FFN}]}_{\text{layer 0}} \rightarrow
+\underbrace{[\text{Attention} \rightarrow \text{MoE}] \times 63}_{\text{layers 1–63}}
+\rightarrow \text{RMSNorm} \rightarrow \text{LM Head}
+$$&lt;/div&gt;
+&lt;p&gt;There are 64 layers in total. Every layer has attention; they differ only in the FFN: layer 0 is a Dense FFN and layers 1–63 are MoE.&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Item&lt;/th&gt;
+&lt;th&gt;Value&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Layers&lt;/td&gt;
+&lt;td&gt;64 (layer 0 is a Dense FFN, layers 1–63 are MoE)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Hidden size&lt;/td&gt;
+&lt;td&gt;8192&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Attention&lt;/td&gt;
+&lt;td&gt;GQA, 64 Q heads, 8 KV heads, head_dim = 128&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Attention types&lt;/td&gt;
+&lt;td&gt;48 Sliding Window (512) layers + RoPE; 16 Global layers (3, 7, …, 63) + NoPE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;MoE&lt;/td&gt;
+&lt;td&gt;top-8 of 256 routed experts, plus 1 shared expert&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Expert FFN&lt;/td&gt;
+&lt;td&gt;up 8192→4096 → ReLU² → down 4096→8192, &lt;strong&gt;no gate matrix&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Vocabulary&lt;/td&gt;
+&lt;td&gt;262,144&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Context&lt;/td&gt;
+&lt;td&gt;1,048,576 (1M)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Total / active parameters&lt;/td&gt;
+&lt;td&gt;1.106T / 54.8B (excluding the input embedding)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Released precision&lt;/td&gt;
+&lt;td&gt;MXFP4 (only the expert weights are quantized); MXFP8 and BF16 versions are also available&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;hr&gt;
+&lt;h2&gt;2 &lt;code&gt;config.json&lt;/code&gt;, field by field&lt;/h2&gt;
+&lt;p&gt;The tables below group the fields of &lt;a href="https://huggingface.co/Amazon-FMR/Ergo/blob/main/config.json"&gt;config.json&lt;/a&gt; by function. The "Meaning" column explains how each field is used in transformers' &lt;code&gt;ErgoConfig&lt;/code&gt; / &lt;code&gt;modeling_ergo.py&lt;/code&gt;. A few fields are not in &lt;code&gt;ErgoConfig&lt;/code&gt;; they are metadata left over from Amazon's training framework and are marked separately.&lt;/p&gt;
+&lt;h3&gt;2.1 Basic structure&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Field&lt;/th&gt;
+&lt;th&gt;Value&lt;/th&gt;
+&lt;th&gt;Meaning&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;architectures&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;["ErgoForCausalLM"]&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Model class used for loading: a causal language model (decoder + LM head)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;model_type&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"ergo"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;transformers uses it to find &lt;code&gt;ErgoConfig&lt;/code&gt; / &lt;code&gt;ErgoModel&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;model_flavor&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"55b"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Size name, corresponding to 55B active parameters (metadata, not used by HF)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_hidden_layers&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;64&lt;/td&gt;
+&lt;td&gt;Number of decoder layers&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;hidden_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;8192&lt;/td&gt;
+&lt;td&gt;Width &lt;span class="math"&gt;\(d\)&lt;/span&gt; of the residual stream&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;vocab_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;262144&lt;/td&gt;
+&lt;td&gt;Vocabulary size &lt;span class="math"&gt;\(2^{18}\)&lt;/span&gt;; the embedding and the LM head are both 262144 × 8192&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;tie_word_embeddings&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;false&lt;/td&gt;
+&lt;td&gt;The input embedding and the output LM head &lt;strong&gt;do not share&lt;/strong&gt; weights (the embedding is stored in fp32, the LM head in bf16)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;torch_dtype&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"bfloat16"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Default compute precision. Norms, gates, router and embedding are forced to stay in fp32&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;rms_norm_eps&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1e-12&lt;/td&gt;
+&lt;td&gt;&lt;span class="math"&gt;\(\epsilon\)&lt;/span&gt; for all RMSNorms. Norms are computed in fp32, so it can be very small&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;bos_token_id&lt;/code&gt; / &lt;code&gt;eos_token_id&lt;/code&gt; / &lt;code&gt;pad_token_id&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;2 / 1 / 0&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;&amp;lt;bos&amp;gt;&lt;/code&gt; / &lt;code&gt;&amp;lt;ctrl100&amp;gt;&lt;/code&gt; / &lt;code&gt;&amp;lt;pad&amp;gt;&lt;/code&gt;. In the chat template every turn ends with &lt;code&gt;&amp;lt;ctrl100&amp;gt;&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3&gt;2.2 Attention&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Field&lt;/th&gt;
+&lt;th&gt;Value&lt;/th&gt;
+&lt;th&gt;Meaning&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_attention_heads&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;64&lt;/td&gt;
+&lt;td&gt;Number of Q heads &lt;span class="math"&gt;\(n_h\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_key_value_heads&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;8&lt;/td&gt;
+&lt;td&gt;Number of K/V heads &lt;span class="math"&gt;\(n_{kv}\)&lt;/span&gt;. GQA: every 8 Q heads share 1 KV group&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;head_dim&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;128&lt;/td&gt;
+&lt;td&gt;Dimension &lt;span class="math"&gt;\(d_h\)&lt;/span&gt; of each head. &lt;span class="math"&gt;\(n_h d_h = 8192 = d\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;local_attention_window&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;512&lt;/td&gt;
+&lt;td&gt;Window length of the Sliding layers. Mapped to &lt;code&gt;sliding_window&lt;/code&gt; in HF&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;global_attention_every_n_layers&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;4&lt;/td&gt;
+&lt;td&gt;The 4th layer of every 4 is Global: &lt;code&gt;(i+1) % 4 == 0&lt;/code&gt;, i.e. layers 3, 7, …, 63&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;global_attention_scale&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;null&lt;/td&gt;
+&lt;td&gt;If set, Global layers multiply Q and K each by &lt;span class="math"&gt;\(\sqrt{s}\)&lt;/span&gt; (i.e. the logits by &lt;span class="math"&gt;\(s\)&lt;/span&gt;). The HF comment says this is for checkpoints that had their context extended after pre-training. It is null here, so there is no extra scaling&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;rope_theta&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1e6&lt;/td&gt;
+&lt;td&gt;RoPE base frequency. &lt;strong&gt;Used only in Sliding layers&lt;/strong&gt;; Global layers use no positional encoding (NoPE)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;max_position_embeddings&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1048576&lt;/td&gt;
+&lt;td&gt;Maximum context of 1M. &lt;code&gt;ErgoConfig&lt;/code&gt; defaults to 524288; the released checkpoint sets 1M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3&gt;2.3 FFN / MoE&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Field&lt;/th&gt;
+&lt;th&gt;Value&lt;/th&gt;
+&lt;th&gt;Meaning&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_dense_blocks&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;The first layer (layer 0) uses a Dense FFN instead of MoE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;first_dense_intermediate_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;32768&lt;/td&gt;
+&lt;td&gt;Intermediate size of the layer-0 Dense FFN: 8192 → 32768 → 8192&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_experts&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;256&lt;/td&gt;
+&lt;td&gt;Number of routed experts in each MoE layer&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_experts_per_tok&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;8&lt;/td&gt;
+&lt;td&gt;Number of experts activated per token (top-k)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_intermediate_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;4096&lt;/td&gt;
+&lt;td&gt;Intermediate size of each routed expert&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;intermediate_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;4096&lt;/td&gt;
+&lt;td&gt;Generic field; not in &lt;code&gt;ErgoConfig&lt;/code&gt; and not used by HF. Same value as &lt;code&gt;moe_intermediate_size&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;shared_intermediate_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;8192&lt;/td&gt;
+&lt;td&gt;Intermediate size of the shared expert, which every token goes through&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_routing_method&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"sigmoid_topk"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;The router applies sigmoid to the logits to get scores, then takes the top-k (not softmax)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_load_balance_strategy&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"deepseek"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;DeepSeek-V3-style auxiliary-loss-free load balancing: each expert has a bias that is added &lt;strong&gt;only when selecting experts&lt;/strong&gt; (called &lt;code&gt;router_bias&lt;/code&gt; in the weights and &lt;code&gt;e_score_correction_bias&lt;/code&gt; in HF)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_routed_scaling_factor&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;2.8284… = &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;Factor applied to the weighted sum of the routed experts; see Section 6 for why&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_expert_output_rms_norm&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;true&lt;/td&gt;
+&lt;td&gt;Each expert's output goes through an RMSNorm, with separate norm weights per expert&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_latent_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;0&lt;/td&gt;
+&lt;td&gt;Training-framework field, not used by HF. Judging by the name, it is an option to project tokens into a low-dimensional latent before the experts; 0 means off (this is an inference)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3&gt;2.4 Deployment&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Field&lt;/th&gt;
+&lt;th&gt;Value&lt;/th&gt;
+&lt;th&gt;Meaning&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;quantization_config.quant_method&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"mxfp4"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;The experts' up/down weights are stored in MXFP4: each uint8 packs 2 FP4 (E2M1) values, and every 32 elements share one uint8 E8M0 scale. Attention, the shared expert, the dense FFN and the LM head remain BF16&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;source_tp_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;Tensor-parallel degree when converting from the training checkpoint; 1 means the weights are not split by TP (metadata)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;The weight shapes confirm these fields directly (layer 1 as an example):&lt;/p&gt;
+&lt;pre&gt;&lt;code&gt;attention.wqkv.weight            BF16 [10240, 8192]      # (64+8+8)×128 = 10240
+attention.wo.weight              BF16 [8192, 8192]
+attention.q_norm / k_norm        F32  [128]
+feed_forward.gate_kernel         BF16 [8192, 256]        # router
+feed_forward.router_bias         F32  [256]
+feed_forward.up_proj             U8   [256, 4096, 4096]  # 4096 × (8192/2): two FP4 values per byte
+feed_forward.up_proj_scale       U8   [256, 4096, 256]   # 8192/32 = 256 block scales
+feed_forward.down_proj           U8   [256, 8192, 2048]  # 8192 × (4096/2)
+feed_forward.expert_output_norm  F32  [256, 8192]        # one RMSNorm per expert
+feed_forward.shared_up_proj      BF16 [8192, 8192]
+feed_forward.shared_down_proj    BF16 [8192, 8192]
+post_attention_residual.scale    F32  [8192]             # w of the residual gate
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;The layer-0 FFN consists of &lt;code&gt;up [32768, 8192]&lt;/code&gt; and &lt;code&gt;down [8192, 32768]&lt;/code&gt;, only two matrices, so like all the experts it &lt;strong&gt;has no SwiGLU-style gate matrix&lt;/strong&gt;.&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;3 Notation&lt;/h2&gt;
+&lt;div class="math"&gt;$$
+\begin{aligned}
+&amp;amp; d = \text{hidden\_size} = 8192 \\
+&amp;amp; n_h = \text{num\_attention\_heads} = 64, \qquad n_{kv} = \text{num\_key\_value\_heads} = 8, \qquad G = n_h / n_{kv} = 8 \\
+&amp;amp; d_h = \text{head\_dim} = 128 \\
+&amp;amp; w = \text{local\_attention\_window} = 512 \\
+&amp;amp; E = \text{num\_experts} = 256, \qquad K = \text{num\_experts\_per\_tok} = 8 \\
+&amp;amp; d_e = \text{moe\_intermediate\_size} = 4096, \qquad d_s = \text{shared\_intermediate\_size} = 8192
+\end{aligned}
+$$&lt;/div&gt;
+&lt;p&gt;&lt;span class="math"&gt;\(\mathbf h_t \in \mathbb R^{d}\)&lt;/span&gt; is the hidden state of token &lt;span class="math"&gt;\(t\)&lt;/span&gt; after &lt;code&gt;input_layernorm&lt;/code&gt;, just before attention. &lt;span class="math"&gt;\(i\)&lt;/span&gt; indexes the Q heads, and &lt;span class="math"&gt;\(g(i) = \lfloor i / G \rfloor\)&lt;/span&gt; is the index of its KV head.&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;4 Attention: GQA + QK-Norm + RoPE/NoPE&lt;/h2&gt;
+&lt;p&gt;The figure below expands the attention module; the bottom strip shows the data flow of the whole model. "公式 1–5" (Eq. 1–5) in the figure match the equation numbers in this section.&lt;/p&gt;
+&lt;p&gt;&lt;img alt="attention" src="/figures/20261205_01_amazon_ergo_attention.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;4.1 Fused QKV projection (Eq. 1)&lt;/h3&gt;
+&lt;p&gt;Ergo computes Q, K and V with a single matrix:&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\mathbf{qkv}_t = \mathbf W^{QKV} \mathbf h_t, \qquad
+\mathbf W^{QKV} \in \mathbb R^{(n_h + 2 n_{kv}) d_h \times d} = \mathbb R^{10240 \times 8192}
+\tag{1}
+$$&lt;/div&gt;
+&lt;h3&gt;4.2 Splitting into heads (Eq. 2)&lt;/h3&gt;
+&lt;div class="math"&gt;$$
+[\mathbf q_{t,1}; \dots; \mathbf q_{t,64}],\ [\mathbf k_{t,1}; \dots; \mathbf k_{t,8}],\ [\mathbf v_{t,1}; \dots; \mathbf v_{t,8}] = \operatorname{split}(\mathbf{qkv}_t,\ [8192, 1024, 1024])
+\tag{2}
+$$&lt;/div&gt;
+&lt;p&gt;Each &lt;span class="math"&gt;\(\mathbf q_{t,i}, \mathbf k_{t,j}, \mathbf v_{t,j} \in \mathbb R^{128}\)&lt;/span&gt;.&lt;/p&gt;
+&lt;p&gt;Unlike DeepSeek-V3's MLA, there is &lt;strong&gt;no low-rank compression&lt;/strong&gt; here; K/V are plain GQA. Reducing the KV heads from 64 to 8 makes the KV cache 1/8 of MHA's.&lt;/p&gt;
+&lt;h3&gt;4.3 QK-Norm (Eq. 3)&lt;/h3&gt;
+&lt;p&gt;&lt;strong&gt;Before&lt;/strong&gt; RoPE is applied, Q and K each get a per-head RMSNorm. The weight has length 128 and is shared across heads:&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\hat{\mathbf q}_{t,i} = \operatorname{RMSNorm}_{q}(\mathbf q_{t,i}), \qquad
+\hat{\mathbf k}_{t,j} = \operatorname{RMSNorm}_{k}(\mathbf k_{t,j})
+\tag{3}
+$$&lt;/div&gt;
+&lt;p&gt;QK-Norm bounds the size of &lt;span class="math"&gt;\(\mathbf q^\top \mathbf k\)&lt;/span&gt; and prevents attention logits from blowing up during training. It is now common in large models (Gemma 3, Qwen3, and others use it). V is not normalized.&lt;/p&gt;
+&lt;h3&gt;4.4 RoPE only in Sliding layers (Eq. 4)&lt;/h3&gt;
+&lt;div class="math"&gt;$$
+\tilde{\mathbf q}_{t,i} =
+\begin{cases}
+\operatorname{RoPE}_t(\hat{\mathbf q}_{t,i}) &amp;amp; \text{sliding layer} \\
+\hat{\mathbf q}_{t,i} &amp;amp; \text{global layer (NoPE)}
+\end{cases}
+\qquad
+\tilde{\mathbf k}_{t,j} \text{ likewise}
+\tag{4}
+$$&lt;/div&gt;
+&lt;p&gt;Two implementation details:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Interleaved rotation&lt;/strong&gt;: &lt;code&gt;rotate_half&lt;/code&gt; takes &lt;code&gt;x[..., ::2]&lt;/code&gt; and &lt;code&gt;x[..., 1::2]&lt;/code&gt;, so adjacent dimensions &lt;span class="math"&gt;\((x_0,x_1), (x_2,x_3), \dots\)&lt;/span&gt; form the rotation pairs (the GPT-J / original RoFormer layout), rather than Llama's pairing of the first half with the second half. The frequencies are &lt;span class="math"&gt;\(\theta_k = 10^{6 \cdot (-2k/128)}\)&lt;/span&gt;.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Angles computed in float64&lt;/strong&gt;: when &lt;span class="math"&gt;\(t \sim 10^6\)&lt;/span&gt;, float32 does not have enough precision for &lt;span class="math"&gt;\(t \theta_k\)&lt;/span&gt; and the phase goes wrong, so the code computes cos/sin in float64 first and then casts back to the compute precision.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Global layers use &lt;strong&gt;no positional encoding at all&lt;/strong&gt;. Their position information comes from two places: the local position information that earlier Sliding layers have already written into the hidden state through RoPE, and the causal mask itself. Llama 4's iRoPE (Meta AI, 2025) follows a similar idea: 1 of every 4 layers is a global attention layer without RoPE. The benefit is that Global layers never have to extrapolate to positions beyond the training length, which suits a 1M context.&lt;/p&gt;
+&lt;h3&gt;4.5 Attention computation (Eq. 5)&lt;/h3&gt;
+&lt;p&gt;Q head &lt;span class="math"&gt;\(i\)&lt;/span&gt; attends only with its own KV head &lt;span class="math"&gt;\(g(i)\)&lt;/span&gt;:&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\mathbf o_{t,i} = \sum_{j \in \mathcal M(t)} \operatorname{Softmax}_j \left( \frac{\tilde{\mathbf q}_{t,i}^\top \tilde{\mathbf k}_{j,g(i)}}{\sqrt{d_h}} \right) \mathbf v_{j,g(i)},
+\qquad
+\mathcal M(t) =
+\begin{cases}
+\{ j : t - w &amp;lt; j \le t \} &amp;amp; \text{sliding layer, } w = 512 \\
+\{ j : j \le t \} &amp;amp; \text{global layer}
+\end{cases}
+\tag{5}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+\mathbf u_t = \mathbf W^{O} [\mathbf o_{t,1}; \dots; \mathbf o_{t,64}], \qquad \mathbf W^O \in \mathbb R^{8192 \times 8192}
+$$&lt;/div&gt;
+&lt;p&gt;In the implementation this is &lt;code&gt;repeat_kv&lt;/code&gt;: each of the 8 KV heads is copied 8 times to make 64 heads, and then standard SDPA / FlashAttention runs. The scaling factor is fixed at &lt;span class="math"&gt;\(1/\sqrt{128}\)&lt;/span&gt;. If &lt;code&gt;global_attention_scale&lt;/code&gt; were set, Global layers would multiply by an extra factor; this checkpoint does not set it.&lt;/p&gt;
+&lt;p&gt;The KV cache stores &lt;span class="math"&gt;\(\tilde{\mathbf k}\)&lt;/span&gt; (already normalized and rotated) and &lt;span class="math"&gt;\(\mathbf v\)&lt;/span&gt;.&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;5 Layer layout: 3 Sliding followed by 1 Global, and the KV cache&lt;/h2&gt;
+&lt;p&gt;&lt;img alt="layers" src="/figures/20261205_03_amazon_ergo_layers_kvcache.svg"&gt;&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;layer_types&lt;/code&gt; is generated by:&lt;/p&gt;
+&lt;pre&gt;&lt;code class="language-python"&gt;&amp;quot;sliding_attention&amp;quot; if (layer_idx + 1) % 4 else &amp;quot;full_attention&amp;quot;
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;So the 64 layers form 16 groups of &lt;code&gt;S S S G&lt;/code&gt;: 48 Sliding layers and 16 Global layers. The first Global layer is layer 3, and the last layer (layer 63) is also Global.&lt;/p&gt;
+&lt;h3&gt;5.1 KV cache size&lt;/h3&gt;
+&lt;p&gt;KV per layer per token (BF16):&lt;/p&gt;
+&lt;div class="math"&gt;$$
+2 \times n_{kv} \times d_h \times 2\ \text{bytes} = 2 \times 8 \times 128 \times 2 = 4\ \text{KiB}
+$$&lt;/div&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Sliding layers&lt;/strong&gt;: keep at most the most recent 512 tokens. 48 layers × 512 × 4 KiB = &lt;strong&gt;96 MiB&lt;/strong&gt;, independent of context length.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Global layers&lt;/strong&gt;: keep all tokens. 16 layers × 4 KiB = &lt;strong&gt;64 KiB / token&lt;/strong&gt;.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Context length&lt;/th&gt;
+&lt;th&gt;Ergo (16 G + 48 S)&lt;/th&gt;
+&lt;th&gt;All 64 layers Global (GQA-8)&lt;/th&gt;
+&lt;th&gt;All 64 layers Global (MHA)&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;8K&lt;/td&gt;
+&lt;td&gt;0.59 GiB&lt;/td&gt;
+&lt;td&gt;2 GiB&lt;/td&gt;
+&lt;td&gt;16 GiB&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;128K&lt;/td&gt;
+&lt;td&gt;8.1 GiB&lt;/td&gt;
+&lt;td&gt;32 GiB&lt;/td&gt;
+&lt;td&gt;256 GiB&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;1M&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;64.1 GiB&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;256 GiB&lt;/td&gt;
+&lt;td&gt;2048 GiB&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;Once the context is long enough, the KV cache is almost entirely the Global layers, about 1/4 of "all Global". Combined with the 1/8 from GQA, the total is about &lt;strong&gt;1/32&lt;/strong&gt; of MHA. This is one of the keys to Ergo supporting a 1M context at inference time.&lt;/p&gt;
+&lt;p&gt;The same applies to compute: in Sliding layers each query takes inner products with only 512 keys, so the &lt;span class="math"&gt;\(O(N^2)\)&lt;/span&gt; part of attention appears only in the 16 Global layers.&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;6 MoE: sigmoid router + 256 ReLU² experts + a shared expert&lt;/h2&gt;
+&lt;p&gt;&lt;img alt="moe" src="/figures/20261205_02_amazon_ergo_moe.svg"&gt;&lt;/p&gt;
+&lt;p&gt;Denote the MoE input (after &lt;code&gt;pre_feedforward_layernorm&lt;/code&gt;) by &lt;span class="math"&gt;\(\mathbf x_t \in \mathbb R^{8192}\)&lt;/span&gt;.&lt;/p&gt;
+&lt;h3&gt;6.1 Router (Eq. 6–8)&lt;/h3&gt;
+&lt;p&gt;The router is an fp32 linear layer &lt;span class="math"&gt;\(\mathbf W^g \in \mathbb R^{256 \times 8192}\)&lt;/span&gt; (weight &lt;code&gt;gate_kernel&lt;/code&gt;), and the logits are also accumulated in fp32:&lt;/p&gt;
+&lt;div class="math"&gt;$$
+s_{t,e} = \sigma\!\left( \mathbf W^g_e \mathbf x_t \right), \qquad e = 1, \dots, 256
+\tag{6}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+\mathcal T_t = \operatorname{TopK}_8 \left( \{ s_{t,e} + b_e \}_{e=1}^{256} \right)
+\tag{7}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+w_{t,e} = \frac{s_{t,e}}{\sum_{e' \in \mathcal T_t} s_{t,e'}} \cdot \sqrt{8}, \qquad e \in \mathcal T_t
+\tag{8}
+$$&lt;/div&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Sigmoid instead of softmax&lt;/strong&gt;: each expert's score is independent, so the 256 experts do not compete in a shared normalization. Same as DeepSeek-V3 (DeepSeek-AI, 2024).&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;The bias &lt;span class="math"&gt;\(b_e\)&lt;/span&gt; is used only for selection&lt;/strong&gt; (Eq. 7). The weights (Eq. 8) use the raw &lt;span class="math"&gt;\(s_{t,e}\)&lt;/span&gt;. During training, &lt;span class="math"&gt;\(b_e\)&lt;/span&gt; is decreased for overloaded experts and increased for idle ones, which balances the load without an auxiliary loss. This is what &lt;code&gt;moe_load_balance_strategy = "deepseek"&lt;/code&gt; means.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Where &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; comes from (derived from the formulas in the code, not an official explanation)&lt;/strong&gt;: every expert's output has gone through RMSNorm, so its RMS is &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;. The normalized weights &lt;span class="math"&gt;\(w\)&lt;/span&gt; sum to 1. If the 8 expert outputs are roughly uncorrelated and the weights are similar, then the RMS of &lt;span class="math"&gt;\(\sum_e (w_e/\sqrt{8})\, \mathbf y_e\)&lt;/span&gt; is about &lt;span class="math"&gt;\(\sqrt{8 \cdot (1/8)^2} = 1/\sqrt{8}\)&lt;/span&gt;. Multiplying by &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; brings the RMS of the routed part back to &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;, the same scale as the shared expert (also RMS &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;). The default in &lt;code&gt;ErgoConfig&lt;/code&gt; is written as &lt;code&gt;8**0.5&lt;/code&gt;, consistent with this derivation.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;6.2 Experts (Eq. 9)&lt;/h3&gt;
+&lt;p&gt;Each routed expert is a &lt;strong&gt;two-layer MLP with no gate&lt;/strong&gt;, with ReLU² activation:&lt;/p&gt;
+&lt;div class="math"&gt;$$
+E_e(\mathbf x) = \mathbf W^{down}_e \, \operatorname{ReLU}(\mathbf W^{up}_e \mathbf x)^2,
+\qquad \mathbf W^{up}_e \in \mathbb R^{4096 \times 8192},\ \mathbf W^{down}_e \in \mathbb R^{8192 \times 4096}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+\mathbf y^{\text{routed}}_t = \sum_{e \in \mathcal T_t} w_{t,e} \cdot \operatorname{RMSNorm}_e\big(E_e(\mathbf x_t)\big)
+\tag{9}
+$$&lt;/div&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;ReLU² with no gate&lt;/strong&gt;: SwiGLU needs 3 matrices per expert (gate/up/down); ReLU² needs only 2. At the same intermediate size that is 1/3 fewer parameters. ReLU² comes from Primer (So et al., 2021) and is also used in NVIDIA's Nemotron family; its activations are sparse, which helps both quantization and inference.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Each expert has its own RMSNorm&lt;/strong&gt; (weight &lt;code&gt;[256, 8192]&lt;/code&gt;): it aligns the scale of the experts' outputs, so the router weights &lt;span class="math"&gt;\(w\)&lt;/span&gt; only set the mixing proportions and do not have to handle scale. The &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; derivation above also relies on this.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;6.3 Shared expert (Eq. 10)&lt;/h3&gt;
+&lt;div class="math"&gt;$$
+\mathbf y^{\text{shared}}_t = \operatorname{RMSNorm}_s \big( \mathbf W^{down}_s \, \operatorname{ReLU}(\mathbf W^{up}_s \mathbf x_t)^2 \big),
+\qquad \mathbf W^{up}_s \in \mathbb R^{8192 \times 8192}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+\mathbf y_t = \mathbf y^{\text{routed}}_t + \mathbf y^{\text{shared}}_t
+\tag{10}
+$$&lt;/div&gt;
+&lt;p&gt;The shared expert has an intermediate size of 8192, equivalent to 2 routed experts. Every token goes through it, with a fixed weight of 1.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Layer 0 is not MoE&lt;/strong&gt; but a large Dense FFN: &lt;span class="math"&gt;\(8192 \rightarrow 32768 \rightarrow 8192\)&lt;/span&gt;, also ReLU² with no gate. Using dense FFNs in the first layers is common practice in models such as DeepSeek-V3 (first 3 layers) and Kimi K2: the lowest-level representations are still "shallow", routing there is unstable, and a dense layer is easier to train.&lt;/p&gt;
+&lt;h3&gt;6.4 How much is computed per token&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Part&lt;/th&gt;
+&lt;th&gt;Parameters per MoE layer&lt;/th&gt;
+&lt;th&gt;Active parameters per token&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;256 routed experts&lt;/td&gt;
+&lt;td&gt;256 × 2 × 8192 × 4096 = 17.2B&lt;/td&gt;
+&lt;td&gt;8 × 67.1M = 537M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Shared expert&lt;/td&gt;
+&lt;td&gt;134M&lt;/td&gt;
+&lt;td&gt;134M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Router&lt;/td&gt;
+&lt;td&gt;2.1M&lt;/td&gt;
+&lt;td&gt;2.1M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;Only 8/256 = 3.1% of the experts are active, which is the main reason a 1.1T model activates only 55B.&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;7 Decoder layer: sandwich norm + residual gate&lt;/h2&gt;
+&lt;p&gt;&lt;img alt="block" src="/figures/20261205_04_amazon_ergo_decoder_block.svg"&gt;&lt;/p&gt;
+&lt;p&gt;This structure applies to all 64 layers; the layers differ only in the FFN: layer 0 is a Dense FFN and layers 1–63 are MoE. Each layer has &lt;strong&gt;4 RMSNorms and 2 residual gates&lt;/strong&gt;:&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\begin{aligned}
+\mathbf a &amp;amp;= \operatorname{Norm}_{\text{post-attn}}\Big( \operatorname{Attn}\big( \operatorname{Norm}_{\text{in}}(\mathbf x^{(l)}) \big) \Big) \\
+\mathbf x' &amp;amp;= \sigma(\mathbf w_a) \odot \mathbf a + \sqrt{1 - \sigma(\mathbf w_a)^2} \odot \mathbf x^{(l)} \\
+\mathbf f &amp;amp;= \operatorname{Norm}_{\text{post-ffn}}\Big( \operatorname{FFN}\big( \operatorname{Norm}_{\text{pre-ffn}}(\mathbf x') \big) \Big) \\
+\mathbf x^{(l+1)} &amp;amp;= \sigma(\mathbf w_f) \odot \mathbf f + \sqrt{1 - \sigma(\mathbf w_f)^2} \odot \mathbf x'
+\end{aligned}
+$$&lt;/div&gt;
+&lt;p&gt;Here &lt;span class="math"&gt;\(\mathbf x^{(l)}\)&lt;/span&gt; is the input to layer &lt;span class="math"&gt;\(l\)&lt;/span&gt;, i.e. the output of layer &lt;span class="math"&gt;\(l-1\)&lt;/span&gt; (&lt;span class="math"&gt;\(\mathbf x^{(0)}\)&lt;/span&gt; is the embedding output), and the whole residual stream is kept in fp32. &lt;span class="math"&gt;\(\mathbf w_a, \mathbf w_f \in \mathbb R^{8192}\)&lt;/span&gt; are learnable parameters, one per hidden dimension, initialized to 0.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Sandwich norm&lt;/strong&gt;: the input and the output of each branch each get an RMSNorm (as in Gemma 2/3; Gemma Team, 2024; 2025). Because the branch output is normalized to RMS &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;, no single layer with a large output can "wash out" the residual stream.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;The residual gate&lt;/strong&gt; is the most unusual part of Ergo. The code reads&lt;/p&gt;
+&lt;pre&gt;&lt;code class="language-python"&gt;branch_gate   = sigmoid(w)
+residual_gate = sqrt(1 + branch_gate) * exp(-0.5 * softplus(w))
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;Since &lt;span class="math"&gt;\(e^{-\frac12 \operatorname{softplus}(w)} = (1+e^w)^{-1/2} = \sqrt{1 - \sigma(w)}\)&lt;/span&gt;,&lt;/p&gt;
+&lt;div class="math"&gt;$$
+r = \sqrt{1+\sigma(w)} \cdot \sqrt{1-\sigma(w)} = \sqrt{1 - \sigma(w)^2}, \qquad g^2 + r^2 = 1
+$$&lt;/div&gt;
+&lt;p&gt;In other words, &lt;strong&gt;the squares of the branch coefficient and the residual coefficient always sum to 1&lt;/strong&gt;. If the branch output and the residual are roughly uncorrelated and both have RMS &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;, the mixed result still has RMS &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;. From the formula, this is a &lt;strong&gt;variance-preserving residual connection&lt;/strong&gt; (this is our derivation; Amazon has not stated it): with an ordinary &lt;span class="math"&gt;\(\mathbf x + f(\mathbf x)\)&lt;/span&gt; the variance grows with every layer, so after 64 layers the scale of the residual stream keeps increasing, whereas here the scale stays stable.&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;At initialization &lt;span class="math"&gt;\(w=0\)&lt;/span&gt;: &lt;span class="math"&gt;\(g = 0.5\)&lt;/span&gt; and &lt;span class="math"&gt;\(r = \sqrt{0.75} \approx 0.866\)&lt;/span&gt;, so the residual dominates.&lt;/li&gt;
+&lt;li&gt;As &lt;span class="math"&gt;\(w \to -\infty\)&lt;/span&gt;, &lt;span class="math"&gt;\(g \to 0\)&lt;/span&gt; and the layer is almost skipped; as &lt;span class="math"&gt;\(w \to +\infty\)&lt;/span&gt;, the layer's output almost replaces the residual.&lt;/li&gt;
+&lt;li&gt;Each dimension has its own &lt;span class="math"&gt;\(w\)&lt;/span&gt;, so the model can decide per channel how much old information to keep and how much new information to write.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;On precision: the residual stream, embedding, all norms, gate parameters and the router stay in fp32; only the matmuls inside the attention and FFN branches use BF16 (the expert weights are MXFP4).&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;8 Parameter count and MXFP4&lt;/h2&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Module&lt;/th&gt;
+&lt;th&gt;Parameters&lt;/th&gt;
+&lt;th&gt;Active per token&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Attention (64 layers × 151M)&lt;/td&gt;
+&lt;td&gt;9.66B&lt;/td&gt;
+&lt;td&gt;9.66B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Routed experts (63 layers × 17.2B)&lt;/td&gt;
+&lt;td&gt;1082.3B&lt;/td&gt;
+&lt;td&gt;33.8B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Shared experts (63 layers × 134M)&lt;/td&gt;
+&lt;td&gt;8.46B&lt;/td&gt;
+&lt;td&gt;8.46B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Dense FFN (layer 0)&lt;/td&gt;
+&lt;td&gt;0.54B&lt;/td&gt;
+&lt;td&gt;0.54B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Router + norms + gates&lt;/td&gt;
+&lt;td&gt;~0.3B&lt;/td&gt;
+&lt;td&gt;~0.3B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Input embedding&lt;/td&gt;
+&lt;td&gt;2.15B&lt;/td&gt;
+&lt;td&gt;(lookup)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;LM head&lt;/td&gt;
+&lt;td&gt;2.15B&lt;/td&gt;
+&lt;td&gt;2.15B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;strong&gt;Total&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;1.106T&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;54.8B&lt;/strong&gt; (excluding the input embedding)&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;This matches the README's "1.1T total / 55B active". &lt;strong&gt;98% of the parameters are in the routed experts&lt;/strong&gt;, so quantizing only the experts is enough to shrink the model (for the MX formats see Open Compute Project, 2023):&lt;/p&gt;
+&lt;div class="math"&gt;$$
+1082.3\text{B} \times \frac{4.25\ \text{bit}}{8} + 21\text{B} \times 2\ \text{B} + 2.15\text{B} \times 4\ \text{B} \approx 626\ \text{GB}
+$$&lt;/div&gt;
+&lt;p&gt;Here 4.25 bit = a 4-bit E2M1 value plus the 8-bit E8M0 scale amortized over 32 elements. The result matches the 626 GB download size of the MXFP4 version on the HF page (the BF16 version is 2.22 TB).&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;9 Comparison with DeepSeek-V3&lt;/h2&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;&lt;/th&gt;
+&lt;th&gt;DeepSeek-V3&lt;/th&gt;
+&lt;th&gt;Amazon Ergo&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Total / active parameters&lt;/td&gt;
+&lt;td&gt;671B / 37B&lt;/td&gt;
+&lt;td&gt;1.1T / 55B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Layers / hidden&lt;/td&gt;
+&lt;td&gt;61 / 7168&lt;/td&gt;
+&lt;td&gt;64 / 8192&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Attention&lt;/td&gt;
+&lt;td&gt;MLA (low-rank compressed KV, &lt;span class="math"&gt;\(d_c = 512\)&lt;/span&gt;)&lt;/td&gt;
+&lt;td&gt;GQA-8 + 3:1 Sliding(512)/Global&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Positional encoding&lt;/td&gt;
+&lt;td&gt;Decoupled RoPE (64 dims)&lt;/td&gt;
+&lt;td&gt;RoPE in Sliding layers, NoPE in Global layers&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;QK-Norm&lt;/td&gt;
+&lt;td&gt;No (norms on &lt;span class="math"&gt;\(c^Q\)&lt;/span&gt;, &lt;span class="math"&gt;\(c^{KV}\)&lt;/span&gt;)&lt;/td&gt;
+&lt;td&gt;Yes&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Dense layers&lt;/td&gt;
+&lt;td&gt;First 3&lt;/td&gt;
+&lt;td&gt;First 1&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Experts&lt;/td&gt;
+&lt;td&gt;top-8 of 256, SwiGLU, intermediate size 2048&lt;/td&gt;
+&lt;td&gt;top-8 of 256, ReLU² (no gate), intermediate size 4096&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Shared experts&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;1 (intermediate size 8192), output RMSNorm&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Router&lt;/td&gt;
+&lt;td&gt;sigmoid + bias load balancing, &lt;span class="math"&gt;\(\times 2.5\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;sigmoid + bias load balancing, &lt;span class="math"&gt;\(\times \sqrt{8}\)&lt;/span&gt;, expert-output RMSNorm&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Residual&lt;/td&gt;
+&lt;td&gt;Pre-Norm, &lt;span class="math"&gt;\(\mathbf x + f(\mathbf x)\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;Sandwich norm + variance-preserving residual gate&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Context&lt;/td&gt;
+&lt;td&gt;128K&lt;/td&gt;
+&lt;td&gt;1M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;The two models reduce the KV cache in different ways. MLA compresses the KV dimension &lt;strong&gt;within each layer&lt;/strong&gt;; Ergo makes the trade-off &lt;strong&gt;across layers&lt;/strong&gt;: most layers see only a local window, and only 1/4 of the layers keep the full history. Ergo's approach is friendlier to inference engines: GQA and sliding window are standard operators that vLLM / SGLang / FlashAttention have long supported, with no need for custom kernels to do matrix absorption as in MLA.&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;10 Summary&lt;/h2&gt;
+&lt;p&gt;Ergo's architecture comes down to a few points:&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;Attention that saves KV cache&lt;/strong&gt;: GQA (64/8) times a 3:1 Sliding(512)/Global mix gives a KV cache of about 64 GiB at 1M context, 1/32 of MHA. Global layers use NoPE, which avoids RoPE's extrapolation problem at very long contexts.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Highly sparse MoE&lt;/strong&gt;: top-8 of 256 plus 1 shared expert; 98% of the parameters are in the experts and 3% of them are active. Dropping the gate matrix with ReLU² saves 1/3 of each expert's parameters, which allows an intermediate size of 4096.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Scale control everywhere&lt;/strong&gt;: QK-Norm, expert-output RMSNorm, the &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; scaling, sandwich norm, the &lt;span class="math"&gt;\(g^2+r^2=1\)&lt;/span&gt; residual gate, plus an fp32 residual stream and fp32 norms. From the code, all of these serve the same purpose: keeping numerical scales stable when training a 64-layer, 1.1T-parameter model and running it at low precision.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Designed for deployment&lt;/strong&gt;: only the expert weights are quantized to MXFP4, giving a 626 GB model that fits on a single 8×B200/GB200 node. Every operator is a standard implementation already available in inference frameworks.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;hr&gt;
+&lt;h2&gt;References&lt;/h2&gt;
+&lt;p&gt;Amazon FMR. Ergo. Hugging Face model card, 2026. URL &lt;a href="https://huggingface.co/Amazon-FMR/Ergo"&gt;https://huggingface.co/Amazon-FMR/Ergo&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;DeepSeek-AI. DeepSeek-V3 technical report. &lt;em&gt;arXiv preprint arXiv:2412.19437&lt;/em&gt;, 2024.&lt;/p&gt;
+&lt;p&gt;Gemma Team. Gemma 2: Improving open language models at a practical size. &lt;em&gt;arXiv preprint arXiv:2408.00118&lt;/em&gt;, 2024.&lt;/p&gt;
+&lt;p&gt;Gemma Team. Gemma 3 technical report. &lt;em&gt;arXiv preprint arXiv:2503.19786&lt;/em&gt;, 2025.&lt;/p&gt;
+&lt;p&gt;Meta AI. The Llama 4 herd: The beginning of a new era of natively multimodal AI innovation. Blog post, 2025. URL &lt;a href="https://ai.meta.com/blog/llama-4-multimodal-intelligence/"&gt;https://ai.meta.com/blog/llama-4-multimodal-intelligence/&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Open Compute Project. OCP Microscaling Formats (MX) specification, version 1.0. Technical specification, 2023. URL &lt;a href="https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf"&gt;https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;David R. So, Wojciech Mańke, Hanxiao Liu, Zihang Dai, Noam Shazeer, and Quoc V. Le. Primer: Searching for efficient transformers for language modeling. In &lt;em&gt;Advances in Neural Information Processing Systems (NeurIPS)&lt;/em&gt;, 2021.&lt;/p&gt;
+&lt;p&gt;Thomas Wolf, Lysandre Debut, Victor Sanh, Julien Chaumond, Clement Delangue, Anthony Moi, Pierric Cistac, Tim Rault, Rémi Louf, Morgan Funtowicz, Joe Davison, Sam Shleifer, Patrick von Platen, Clara Ma, Yacine Jernite, Julien Plu, Canwen Xu, Teven Le Scao, Sylvain Gugger, Mariama Drame, Quentin Lhoest, and Alexander M. Rush. Transformers: State-of-the-art natural language processing. In &lt;em&gt;Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing: System Demonstrations&lt;/em&gt;, pp. 38–45, 2020. Ergo implementation: &lt;code&gt;modeling_ergo.py&lt;/code&gt; / &lt;code&gt;configuration_ergo.py&lt;/code&gt;, URL &lt;a href="https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo"&gt;https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Related post on this site: &lt;a href="https://songhuiming.github.io/pages/2025/03/20/deepseek-v3-multi-head-latent-attention-mla/"&gt;DeepSeek V3 Multi-head Latent Attention (MLA)&lt;/a&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;p&gt;&lt;a id="chinese-version"&gt;&lt;/a&gt;&lt;/p&gt;
+&lt;h1&gt;Chinese Version 中文版&lt;/h1&gt;
+&lt;p&gt;&lt;img alt="overview" src="/figures/20261205_00_amazon_ergo_attention.svg"&gt;&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;摘要. Amazon Ergo 是 Amazon FMR 在 2026-12-01 发布的开源权重模型，面向软件工程和 agent 任务：1.1T 总参数、55B 激活参数、1M 上下文。它没有沿用 DeepSeek-V3 的 MLA，而是用了一套更“朴素”的组合：GQA（64 Q 头 / 8 KV 头）+ 3:1 的 Sliding-Window(512) / Global 混合注意力（Global 层不用位置编码）+ 256 选 8 的 MoE 和 1 个共享专家。另外还有几个不太常见的细节：FFN 用 ReLU² 且没有 gate 矩阵；每个专家的输出都过一个 RMSNorm；router 用 sigmoid 加 bias 做负载均衡，选完后乘 &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt;；每一层都是 sandwich norm 加一个保方差的 residual gate。本文的分析基于 Ergo 的 Python 源码（HF transformers 中的 &lt;code&gt;modeling_ergo.py&lt;/code&gt; 和 &lt;code&gt;configuration_ergo.py&lt;/code&gt;）和 HF 模型仓库中的 &lt;code&gt;config.json&lt;/code&gt;（Wolf et al., 2020; Amazon FMR, 2026），并用 safetensors 权重的 tensor shape 做了交叉验证。Amazon 目前没有发布 Ergo 的技术报告，所以文中的结构和公式都是从代码和配置里读出来的，不是来自论文。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;hr&gt;
+&lt;h2&gt;0 分析依据&lt;/h2&gt;
+&lt;p&gt;Amazon 发布 Ergo 时只给了模型卡（README），&lt;strong&gt;没有技术报告或论文&lt;/strong&gt;。模型卡只写了“MoE、256 个专家选 8 个加 1 个共享专家、1.1T / 55B、1M 上下文”这些概要信息。本文更细的结构，都来自下面这几份资料：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;资料&lt;/th&gt;
+&lt;th&gt;链接&lt;/th&gt;
+&lt;th&gt;用来确定什么&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;config.json&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;a href="https://huggingface.co/Amazon-FMR/Ergo/blob/main/config.json"&gt;Amazon-FMR/Ergo/config.json&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;所有维度和超参数：层数、hidden size、头数、窗口长度、专家数、scaling factor 等&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;configuration_ergo.py&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;a href="https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo"&gt;transformers/models/ergo&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;字段的官方含义，以及 config 里没有直接写出的规则：哪些层是 Global（&lt;code&gt;layer_types&lt;/code&gt;）、哪些层是 Dense（&lt;code&gt;mlp_layer_types&lt;/code&gt;）、Global 层不用 RoPE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;modeling_ergo.py&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;同上&lt;/td&gt;
+&lt;td&gt;实际的前向计算：QKV 融合投影、QK-Norm、interleaved RoPE、ReLU²、router、专家输出 RMSNorm、sandwich norm、residual gate、各模块的精度（fp32 / bf16）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;model.safetensors.index.json&lt;/code&gt; 和各分片的 header&lt;/td&gt;
+&lt;td&gt;&lt;a href="https://huggingface.co/Amazon-FMR/Ergo/tree/main"&gt;Amazon-FMR/Ergo 文件列表&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;每个 tensor 的名字、shape 和 dtype，用来交叉验证上面的结论（例如层 0 只有 &lt;code&gt;up/down&lt;/code&gt;，层 1–63 有 256 个专家；MXFP4 的打包方式）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;README.md&lt;/code&gt;（模型卡）&lt;/td&gt;
+&lt;td&gt;&lt;a href="https://huggingface.co/Amazon-FMR/Ergo"&gt;Amazon-FMR/Ergo&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;总参数、激活参数、上下文长度、各精度版本的下载大小，用来核对第 8 节的参数核算&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;各节的主要结论和对应的源码位置：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;结论&lt;/th&gt;
+&lt;th&gt;来源&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;层 3, 7, …, 63 是 Global，其余是 Sliding&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoConfig.__post_init__&lt;/code&gt;：&lt;code&gt;(layer_idx + 1) % global_attention_every_n_layers&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Global 层不加位置编码（NoPE）&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoConfig.convert_rope_params_to_dict&lt;/code&gt;：&lt;code&gt;"full_attention": None&lt;/code&gt;；&lt;code&gt;global_attention_every_n_layers&lt;/code&gt; 的 docstring&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;层 0 是 Dense FFN，层 1–63 是 MoE&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoConfig.__post_init__&lt;/code&gt;：&lt;code&gt;mlp_layer_types&lt;/code&gt;；&lt;code&gt;ErgoDecoderLayer.__init__&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;QKV 融合投影 + QK-Norm，norm 在 RoPE 之前&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoAttention.__init__&lt;/code&gt; / &lt;code&gt;forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;RoPE 是相邻两维配对的 interleaved 写法，角度用 float64 算&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;rotate_half&lt;/code&gt;、&lt;code&gt;ErgoRotaryEmbedding.forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;激活函数是 ReLU²，没有 gate 矩阵&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoMLP&lt;/code&gt;、&lt;code&gt;ErgoSharedExpert&lt;/code&gt;、&lt;code&gt;ErgoExperts&lt;/code&gt;：&lt;code&gt;ACT2FN["relu2"]&lt;/code&gt;，只有 &lt;code&gt;up_proj&lt;/code&gt; / &lt;code&gt;down_proj&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;sigmoid 打分、bias 只用于选专家、权重归一化后乘 &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoTopkRouter.forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;每个专家的输出过各自的 RMSNorm&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoExpertNorm&lt;/code&gt;、&lt;code&gt;ErgoExperts.forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Sandwich norm + residual gate（&lt;span class="math"&gt;\(g^2 + r^2 = 1\)&lt;/span&gt;）&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoDecoderLayer.forward&lt;/code&gt;、&lt;code&gt;ErgoResidualGate.forward&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;norm、gate、router、embedding 保持 fp32&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;ErgoPreTrainedModel._keep_in_fp32_modules_strict&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;有两类内容不是直接从代码里读出来的，文中会明确标注：一是 config 中有几个字段（&lt;code&gt;moe_latent_size&lt;/code&gt;、&lt;code&gt;source_tp_size&lt;/code&gt; 等）没有被 HF 代码使用，它们的含义是根据名字推断的；二是“为什么这样设计”的解释（例如 &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; 的来历、residual gate 保方差的作用），是根据代码里的公式推导出来的，不是 Amazon 官方的说法。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;目录&lt;/h2&gt;
+&lt;ol&gt;
+&lt;li&gt;分析依据&lt;/li&gt;
+&lt;li&gt;总览&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;config.json&lt;/code&gt; 逐项解释&lt;/li&gt;
+&lt;li&gt;记号&lt;/li&gt;
+&lt;li&gt;Attention：GQA + QK-Norm + RoPE/NoPE&lt;/li&gt;
+&lt;li&gt;层排布：3 个 Sliding 接 1 个 Global，以及 KV Cache&lt;/li&gt;
+&lt;li&gt;MoE：Sigmoid Router + 256 个 ReLU² 专家 + 共享专家&lt;/li&gt;
+&lt;li&gt;Decoder Layer：Sandwich Norm + Residual Gate&lt;/li&gt;
+&lt;li&gt;参数量与 MXFP4&lt;/li&gt;
+&lt;li&gt;与 DeepSeek-V3 的对比&lt;/li&gt;
+&lt;li&gt;小结&lt;/li&gt;
+&lt;/ol&gt;
+&lt;hr&gt;
+&lt;h2&gt;1 总览&lt;/h2&gt;
+&lt;p&gt;Ergo 的整体结构仍然是 decoder-only Transformer：&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\text{Token} \rightarrow \text{Embedding} \rightarrow
+\underbrace{[\text{Attention} \rightarrow \text{Dense FFN}]}_{\text{层 0}} \rightarrow
+\underbrace{[\text{Attention} \rightarrow \text{MoE}] \times 63}_{\text{层 1–63}}
+\rightarrow \text{RMSNorm} \rightarrow \text{LM Head}
+$$&lt;/div&gt;
+&lt;p&gt;一共 64 层，每一层都有 Attention，区别只在 FFN 部分：层 0 是 Dense FFN，层 1–63 是 MoE。&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;项&lt;/th&gt;
+&lt;th&gt;值&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;层数&lt;/td&gt;
+&lt;td&gt;64（层 0 是 Dense FFN，层 1–63 是 MoE）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;hidden size&lt;/td&gt;
+&lt;td&gt;8192&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Attention&lt;/td&gt;
+&lt;td&gt;GQA，64 个 Q 头，8 个 KV 头，head_dim = 128&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;注意力类型&lt;/td&gt;
+&lt;td&gt;48 层 Sliding Window（512）+ RoPE；16 层 Global（层 3, 7, …, 63）+ NoPE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;MoE&lt;/td&gt;
+&lt;td&gt;256 个 routed expert 选 top-8，另有 1 个 shared expert&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;专家 FFN&lt;/td&gt;
+&lt;td&gt;up 8192→4096 → ReLU² → down 4096→8192，&lt;strong&gt;没有 gate 矩阵&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;词表&lt;/td&gt;
+&lt;td&gt;262,144&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;上下文&lt;/td&gt;
+&lt;td&gt;1,048,576（1M）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;总参数 / 激活参数&lt;/td&gt;
+&lt;td&gt;1.106T / 54.8B（不含输入 embedding）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;发布精度&lt;/td&gt;
+&lt;td&gt;MXFP4（只量化专家权重），另有 MXFP8 和 BF16 版本&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;hr&gt;
+&lt;h2&gt;2 &lt;code&gt;config.json&lt;/code&gt; 逐项解释&lt;/h2&gt;
+&lt;p&gt;下表把 &lt;a href="https://huggingface.co/Amazon-FMR/Ergo/blob/main/config.json"&gt;config.json&lt;/a&gt; 的参数按功能分组。“HF 实现”一列说明这个字段在 transformers 的 &lt;code&gt;ErgoConfig&lt;/code&gt; / &lt;code&gt;modeling_ergo.py&lt;/code&gt; 里是怎么用的。有几个字段不在 &lt;code&gt;ErgoConfig&lt;/code&gt; 里，属于 Amazon 训练框架留下的元信息，会单独标出来。&lt;/p&gt;
+&lt;h3&gt;2.1 基本结构&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;参数&lt;/th&gt;
+&lt;th&gt;值&lt;/th&gt;
+&lt;th&gt;含义&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;architectures&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;["ErgoForCausalLM"]&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;加载用的模型类：因果语言模型（decoder + LM head）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;model_type&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"ergo"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;transformers 用它找到 &lt;code&gt;ErgoConfig&lt;/code&gt; / &lt;code&gt;ErgoModel&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;model_flavor&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"55b"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;规格名，对应 55B 激活参数（元信息，HF 不用）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_hidden_layers&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;64&lt;/td&gt;
+&lt;td&gt;decoder 层数&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;hidden_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;8192&lt;/td&gt;
+&lt;td&gt;残差流的宽度 &lt;span class="math"&gt;\(d\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;vocab_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;262144&lt;/td&gt;
+&lt;td&gt;词表大小 &lt;span class="math"&gt;\(2^{18}\)&lt;/span&gt;；embedding 和 LM head 都是 262144 × 8192&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;tie_word_embeddings&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;false&lt;/td&gt;
+&lt;td&gt;输入 embedding 和输出 LM head &lt;strong&gt;不共享&lt;/strong&gt;权重（embedding 用 fp32 存，LM head 用 bf16 存）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;torch_dtype&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"bfloat16"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;默认计算精度。norm、gate、router、embedding 被强制保留 fp32&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;rms_norm_eps&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1e-12&lt;/td&gt;
+&lt;td&gt;所有 RMSNorm 的 &lt;span class="math"&gt;\(\epsilon\)&lt;/span&gt;。norm 在 fp32 下计算，所以可以取得很小&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;bos_token_id&lt;/code&gt; / &lt;code&gt;eos_token_id&lt;/code&gt; / &lt;code&gt;pad_token_id&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;2 / 1 / 0&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;&amp;lt;bos&amp;gt;&lt;/code&gt; / &lt;code&gt;&amp;lt;ctrl100&amp;gt;&lt;/code&gt; / &lt;code&gt;&amp;lt;pad&amp;gt;&lt;/code&gt;。chat 模板中每一轮对话都以 &lt;code&gt;&amp;lt;ctrl100&amp;gt;&lt;/code&gt; 结束&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3&gt;2.2 Attention&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;参数&lt;/th&gt;
+&lt;th&gt;值&lt;/th&gt;
+&lt;th&gt;含义&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_attention_heads&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;64&lt;/td&gt;
+&lt;td&gt;Q 头数 &lt;span class="math"&gt;\(n_h\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_key_value_heads&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;8&lt;/td&gt;
+&lt;td&gt;K/V 头数 &lt;span class="math"&gt;\(n_{kv}\)&lt;/span&gt;。GQA：每 8 个 Q 头共享 1 组 KV&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;head_dim&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;128&lt;/td&gt;
+&lt;td&gt;每个头的维度 &lt;span class="math"&gt;\(d_h\)&lt;/span&gt;。&lt;span class="math"&gt;\(n_h d_h = 8192 = d\)&lt;/span&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;local_attention_window&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;512&lt;/td&gt;
+&lt;td&gt;Sliding 层的窗口长度。HF 里映射为 &lt;code&gt;sliding_window&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;global_attention_every_n_layers&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;4&lt;/td&gt;
+&lt;td&gt;每 4 层中的第 4 层是 Global：&lt;code&gt;(i+1) % 4 == 0&lt;/code&gt;，即层 3, 7, …, 63&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;global_attention_scale&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;null&lt;/td&gt;
+&lt;td&gt;如果设置，Global 层会把 Q、K 各乘以 &lt;span class="math"&gt;\(\sqrt{s}\)&lt;/span&gt;（等于 logits 乘以 &lt;span class="math"&gt;\(s\)&lt;/span&gt;）。HF 注释说这是给“预训练后又做了上下文扩展”的 checkpoint 用的。这里是 null，所以不额外缩放&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;rope_theta&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1e6&lt;/td&gt;
+&lt;td&gt;RoPE 的基频。&lt;strong&gt;只用在 Sliding 层&lt;/strong&gt;，Global 层不加位置编码（NoPE）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;max_position_embeddings&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1048576&lt;/td&gt;
+&lt;td&gt;最大上下文 1M。&lt;code&gt;ErgoConfig&lt;/code&gt; 的默认值是 524288，发布的 checkpoint 写的是 1M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3&gt;2.3 FFN / MoE&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;参数&lt;/th&gt;
+&lt;th&gt;值&lt;/th&gt;
+&lt;th&gt;含义&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_dense_blocks&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;前 1 层（层 0）用 Dense FFN，不用 MoE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;first_dense_intermediate_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;32768&lt;/td&gt;
+&lt;td&gt;层 0 Dense FFN 的中间维度：8192 → 32768 → 8192&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_experts&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;256&lt;/td&gt;
+&lt;td&gt;每个 MoE 层的 routed expert 个数&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;num_experts_per_tok&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;8&lt;/td&gt;
+&lt;td&gt;每个 token 激活的专家数（top-k）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_intermediate_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;4096&lt;/td&gt;
+&lt;td&gt;每个 routed expert 的中间维度&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;intermediate_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;4096&lt;/td&gt;
+&lt;td&gt;通用字段，&lt;code&gt;ErgoConfig&lt;/code&gt; 里没有这个字段，HF 不使用。数值和 &lt;code&gt;moe_intermediate_size&lt;/code&gt; 相同&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;shared_intermediate_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;8192&lt;/td&gt;
+&lt;td&gt;shared expert 的中间维度，所有 token 都会经过它&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_routing_method&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"sigmoid_topk"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;router 先对 logits 做 sigmoid 得到打分，再取 top-k（不是 softmax）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_load_balance_strategy&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"deepseek"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;DeepSeek-V3 式的无辅助损失负载均衡：每个专家有一个 bias，&lt;strong&gt;只在选专家时&lt;/strong&gt;加上（权重里叫 &lt;code&gt;router_bias&lt;/code&gt;，HF 里叫 &lt;code&gt;e_score_correction_bias&lt;/code&gt;）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_routed_scaling_factor&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;2.8284… = &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;routed expert 的加权和要乘上的系数，原因见第 6 节&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_expert_output_rms_norm&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;true&lt;/td&gt;
+&lt;td&gt;每个专家的输出过一个 RMSNorm，每个专家有自己的 norm 权重&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;moe_latent_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;0&lt;/td&gt;
+&lt;td&gt;训练框架的字段，HF 不使用。从名字看，应该是“先把 token 投影到一个低维 latent 再进专家”的选项，0 表示关闭（这是推断）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3&gt;2.4 部署相关&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;参数&lt;/th&gt;
+&lt;th&gt;值&lt;/th&gt;
+&lt;th&gt;含义&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;quantization_config.quant_method&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;"mxfp4"&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;专家的 up/down 权重用 MXFP4 存：每个 uint8 打包 2 个 FP4（E2M1），每 32 个元素共享 1 个 uint8 的 E8M0 scale。attention、shared expert、dense FFN、LM head 仍然是 BF16&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;source_tp_size&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;从训练 checkpoint 转换时的张量并行数，1 表示权重没有按 TP 切分（元信息）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;从权重的 shape 也能直接验证上面这些参数（以层 1 为例）：&lt;/p&gt;
+&lt;pre&gt;&lt;code&gt;attention.wqkv.weight            BF16 [10240, 8192]      # (64+8+8)×128 = 10240
+attention.wo.weight              BF16 [8192, 8192]
+attention.q_norm / k_norm        F32  [128]
+feed_forward.gate_kernel         BF16 [8192, 256]        # router
+feed_forward.router_bias         F32  [256]
+feed_forward.up_proj             U8   [256, 4096, 4096]  # 4096 × (8192/2)：FP4 两个一字节
+feed_forward.up_proj_scale       U8   [256, 4096, 256]   # 8192/32 = 256 个 block scale
+feed_forward.down_proj           U8   [256, 8192, 2048]  # 8192 × (4096/2)
+feed_forward.expert_output_norm  F32  [256, 8192]        # 每个专家一个 RMSNorm
+feed_forward.shared_up_proj      BF16 [8192, 8192]
+feed_forward.shared_down_proj    BF16 [8192, 8192]
+post_attention_residual.scale    F32  [8192]             # residual gate 的 w
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;层 0 的 FFN 是 &lt;code&gt;up [32768, 8192]&lt;/code&gt; 和 &lt;code&gt;down [8192, 32768]&lt;/code&gt;，只有两个矩阵，所以它和所有专家一样&lt;strong&gt;没有 SwiGLU 那种 gate 矩阵&lt;/strong&gt;。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;3 记号&lt;/h2&gt;
+&lt;div class="math"&gt;$$
+\begin{aligned}
+&amp;amp; d = \text{hidden\_size} = 8192 \\
+&amp;amp; n_h = \text{num\_attention\_heads} = 64, \qquad n_{kv} = \text{num\_key\_value\_heads} = 8, \qquad G = n_h / n_{kv} = 8 \\
+&amp;amp; d_h = \text{head\_dim} = 128 \\
+&amp;amp; w = \text{local\_attention\_window} = 512 \\
+&amp;amp; E = \text{num\_experts} = 256, \qquad K = \text{num\_experts\_per\_tok} = 8 \\
+&amp;amp; d_e = \text{moe\_intermediate\_size} = 4096, \qquad d_s = \text{shared\_intermediate\_size} = 8192
+\end{aligned}
+$$&lt;/div&gt;
+&lt;p&gt;&lt;span class="math"&gt;\(\mathbf h_t \in \mathbb R^{d}\)&lt;/span&gt; 是第 &lt;span class="math"&gt;\(t\)&lt;/span&gt; 个 token 进入 attention 之前、经过 &lt;code&gt;input_layernorm&lt;/code&gt; 的 hidden state。&lt;span class="math"&gt;\(i\)&lt;/span&gt; 表示 Q 头的编号，&lt;span class="math"&gt;\(g(i) = \lfloor i / G \rfloor\)&lt;/span&gt; 是它对应的 KV 头编号。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;4 Attention：GQA + QK-Norm + RoPE/NoPE&lt;/h2&gt;
+&lt;p&gt;下图是 attention 模块的展开图，底部是整个模型的数据流。图中的“公式 1–5”和本节的公式编号一一对应。&lt;/p&gt;
+&lt;p&gt;&lt;img alt="attention" src="/figures/20261205_01_amazon_ergo_attention.svg"&gt;&lt;/p&gt;
+&lt;h3&gt;4.1 融合的 QKV 投影（公式 1）&lt;/h3&gt;
+&lt;p&gt;Ergo 用一个矩阵同时算出 Q、K、V：&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\mathbf{qkv}_t = \mathbf W^{QKV} \mathbf h_t, \qquad
+\mathbf W^{QKV} \in \mathbb R^{(n_h + 2 n_{kv}) d_h \times d} = \mathbb R^{10240 \times 8192}
+\tag{1}
+$$&lt;/div&gt;
+&lt;h3&gt;4.2 切分成多头（公式 2）&lt;/h3&gt;
+&lt;div class="math"&gt;$$
+[\mathbf q_{t,1}; \dots; \mathbf q_{t,64}],\ [\mathbf k_{t,1}; \dots; \mathbf k_{t,8}],\ [\mathbf v_{t,1}; \dots; \mathbf v_{t,8}] = \operatorname{split}(\mathbf{qkv}_t,\ [8192, 1024, 1024])
+\tag{2}
+$$&lt;/div&gt;
+&lt;p&gt;每个 &lt;span class="math"&gt;\(\mathbf q_{t,i}, \mathbf k_{t,j}, \mathbf v_{t,j} \in \mathbb R^{128}\)&lt;/span&gt;。&lt;/p&gt;
+&lt;p&gt;和 DeepSeek-V3 的 MLA 不同，这里&lt;strong&gt;没有低秩压缩&lt;/strong&gt;，K/V 就是普通的 GQA：KV 头数从 64 减到 8，KV cache 直接变成 MHA 的 1/8。&lt;/p&gt;
+&lt;h3&gt;4.3 QK-Norm（公式 3）&lt;/h3&gt;
+&lt;p&gt;Q、K 在加 RoPE &lt;strong&gt;之前&lt;/strong&gt;，各自按头做 RMSNorm。权重长度是 128，所有头共享：&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\hat{\mathbf q}_{t,i} = \operatorname{RMSNorm}_{q}(\mathbf q_{t,i}), \qquad
+\hat{\mathbf k}_{t,j} = \operatorname{RMSNorm}_{k}(\mathbf k_{t,j})
+\tag{3}
+$$&lt;/div&gt;
+&lt;p&gt;QK-Norm 能限制 &lt;span class="math"&gt;\(\mathbf q^\top \mathbf k\)&lt;/span&gt; 的大小，避免训练中 attention logits 爆炸，在大模型上已经很常见（Gemma 3、Qwen3 等都用）。V 不做 norm。&lt;/p&gt;
+&lt;h3&gt;4.4 RoPE 只用在 Sliding 层（公式 4）&lt;/h3&gt;
+&lt;div class="math"&gt;$$
+\tilde{\mathbf q}_{t,i} =
+\begin{cases}
+\operatorname{RoPE}_t(\hat{\mathbf q}_{t,i}) &amp;amp; \text{sliding 层} \\
+\hat{\mathbf q}_{t,i} &amp;amp; \text{global 层 (NoPE)}
+\end{cases}
+\qquad
+\tilde{\mathbf k}_{t,j} \text{ 同理}
+\tag{4}
+$$&lt;/div&gt;
+&lt;p&gt;两个实现细节：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;interleaved 旋转&lt;/strong&gt;：&lt;code&gt;rotate_half&lt;/code&gt; 取的是 &lt;code&gt;x[..., ::2]&lt;/code&gt; 和 &lt;code&gt;x[..., 1::2]&lt;/code&gt;，也就是相邻的两维 &lt;span class="math"&gt;\((x_0,x_1), (x_2,x_3), \dots\)&lt;/span&gt; 组成一个旋转对（GPT-J / 原始 RoFormer 的写法），而不是 Llama 那种前一半和后一半配对。频率是 &lt;span class="math"&gt;\(\theta_k = 10^{6 \cdot (-2k/128)}\)&lt;/span&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;角度用 float64 算&lt;/strong&gt;：&lt;span class="math"&gt;\(t \theta_k\)&lt;/span&gt; 在 &lt;span class="math"&gt;\(t \sim 10^6\)&lt;/span&gt; 时，float32 的精度不够，相位会出错，所以代码里先在 float64 下算出 cos/sin，再转回计算精度。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Global 层&lt;strong&gt;完全不加位置编码&lt;/strong&gt;。它的位置信息来自两处：前面 Sliding 层通过 RoPE 已经写进 hidden state 的局部位置信息，以及因果 mask 本身。Llama 4 的 iRoPE（Meta AI, 2025）也是类似思路：每 4 层里有 1 层不加 RoPE 的全局注意力。这样做的好处是 Global 层没有“位置超过训练长度就外推”的问题，对 1M 上下文比较友好。&lt;/p&gt;
+&lt;h3&gt;4.5 Attention 计算（公式 5）&lt;/h3&gt;
+&lt;p&gt;对第 &lt;span class="math"&gt;\(i\)&lt;/span&gt; 个 Q 头，它只和对应的那组 KV 头 &lt;span class="math"&gt;\(g(i)\)&lt;/span&gt; 做 attention：&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\mathbf o_{t,i} = \sum_{j \in \mathcal M(t)} \operatorname{Softmax}_j \left( \frac{\tilde{\mathbf q}_{t,i}^\top \tilde{\mathbf k}_{j,g(i)}}{\sqrt{d_h}} \right) \mathbf v_{j,g(i)},
+\qquad
+\mathcal M(t) =
+\begin{cases}
+\{ j : t - w &amp;lt; j \le t \} &amp;amp; \text{sliding 层，}w = 512 \\
+\{ j : j \le t \} &amp;amp; \text{global 层}
+\end{cases}
+\tag{5}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+\mathbf u_t = \mathbf W^{O} [\mathbf o_{t,1}; \dots; \mathbf o_{t,64}], \qquad \mathbf W^O \in \mathbb R^{8192 \times 8192}
+$$&lt;/div&gt;
+&lt;p&gt;实现上就是 &lt;code&gt;repeat_kv&lt;/code&gt;：把 8 个 KV 头各复制 8 份，凑成 64 个头，再走标准的 SDPA / FlashAttention。缩放系数固定为 &lt;span class="math"&gt;\(1/\sqrt{128}\)&lt;/span&gt;。如果 &lt;code&gt;global_attention_scale&lt;/code&gt; 被设置了，Global 层会再乘一个系数，这个 checkpoint 没有设置。&lt;/p&gt;
+&lt;p&gt;KV cache 里存的是 &lt;span class="math"&gt;\(\tilde{\mathbf k}\)&lt;/span&gt;（已经做过 norm 和 RoPE）和 &lt;span class="math"&gt;\(\mathbf v\)&lt;/span&gt;。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;5 层排布：3 个 Sliding 接 1 个 Global，以及 KV Cache&lt;/h2&gt;
+&lt;p&gt;&lt;img alt="layers" src="/figures/20261205_03_amazon_ergo_layers_kvcache.svg"&gt;&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;layer_types&lt;/code&gt; 的生成规则是：&lt;/p&gt;
+&lt;pre&gt;&lt;code class="language-python"&gt;&amp;quot;sliding_attention&amp;quot; if (layer_idx + 1) % 4 else &amp;quot;full_attention&amp;quot;
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;所以 64 层是 16 组 &lt;code&gt;S S S G&lt;/code&gt;：48 层 Sliding，16 层 Global，第一个 Global 层是层 3，最后一层（层 63）也是 Global。&lt;/p&gt;
+&lt;h3&gt;5.1 KV Cache 的大小&lt;/h3&gt;
+&lt;p&gt;每层每个 token 的 KV（BF16）：&lt;/p&gt;
+&lt;div class="math"&gt;$$
+2 \times n_{kv} \times d_h \times 2\ \text{bytes} = 2 \times 8 \times 128 \times 2 = 4\ \text{KiB}
+$$&lt;/div&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Sliding 层&lt;/strong&gt;：最多只保留最近 512 个 token。48 层 × 512 × 4 KiB = &lt;strong&gt;96 MiB&lt;/strong&gt;，和上下文长度无关。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Global 层&lt;/strong&gt;：保留全部 token。16 层 × 4 KiB = &lt;strong&gt;64 KiB / token&lt;/strong&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;上下文长度&lt;/th&gt;
+&lt;th&gt;Ergo（16 G + 48 S）&lt;/th&gt;
+&lt;th&gt;64 层全 Global（GQA-8）&lt;/th&gt;
+&lt;th&gt;64 层全 Global（MHA）&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;8K&lt;/td&gt;
+&lt;td&gt;0.59 GiB&lt;/td&gt;
+&lt;td&gt;2 GiB&lt;/td&gt;
+&lt;td&gt;16 GiB&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;128K&lt;/td&gt;
+&lt;td&gt;8.1 GiB&lt;/td&gt;
+&lt;td&gt;32 GiB&lt;/td&gt;
+&lt;td&gt;256 GiB&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;1M&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;64.1 GiB&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;256 GiB&lt;/td&gt;
+&lt;td&gt;2048 GiB&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;上下文足够长以后，KV cache 基本只剩 Global 层，约为“全部 Global”的 1/4。再加上 GQA 带来的 1/8，总共大约是 MHA 的 &lt;strong&gt;1/32&lt;/strong&gt;。这是 Ergo 能在推理时支持 1M 上下文的关键之一。&lt;/p&gt;
+&lt;p&gt;计算量也是同样的道理：Sliding 层每个 query 只和 512 个 key 做内积，attention 的 &lt;span class="math"&gt;\(O(N^2)\)&lt;/span&gt; 部分只出现在 16 个 Global 层里。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;6 MoE：Sigmoid Router + 256 个 ReLU² 专家 + 共享专家&lt;/h2&gt;
+&lt;p&gt;&lt;img alt="moe" src="/figures/20261205_02_amazon_ergo_moe.svg"&gt;&lt;/p&gt;
+&lt;p&gt;记 MoE 的输入（经过 &lt;code&gt;pre_feedforward_layernorm&lt;/code&gt;）为 &lt;span class="math"&gt;\(\mathbf x_t \in \mathbb R^{8192}\)&lt;/span&gt;。&lt;/p&gt;
+&lt;h3&gt;6.1 Router（公式 6–8）&lt;/h3&gt;
+&lt;p&gt;Router 是一个 fp32 的线性层 &lt;span class="math"&gt;\(\mathbf W^g \in \mathbb R^{256 \times 8192}\)&lt;/span&gt;（权重 &lt;code&gt;gate_kernel&lt;/code&gt;），logits 的累加也在 fp32 下进行：&lt;/p&gt;
+&lt;div class="math"&gt;$$
+s_{t,e} = \sigma\!\left( \mathbf W^g_e \mathbf x_t \right), \qquad e = 1, \dots, 256
+\tag{6}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+\mathcal T_t = \operatorname{TopK}_8 \left( \{ s_{t,e} + b_e \}_{e=1}^{256} \right)
+\tag{7}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+w_{t,e} = \frac{s_{t,e}}{\sum_{e' \in \mathcal T_t} s_{t,e'}} \cdot \sqrt{8}, \qquad e \in \mathcal T_t
+\tag{8}
+$$&lt;/div&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;sigmoid 而不是 softmax&lt;/strong&gt;：每个专家的打分互相独立，不需要在 256 个专家之间竞争归一化。和 DeepSeek-V3（DeepSeek-AI, 2024）一样。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;bias &lt;span class="math"&gt;\(b_e\)&lt;/span&gt; 只用在选择上&lt;/strong&gt;（公式 7）。算权重时（公式 8）用的是原始的 &lt;span class="math"&gt;\(s_{t,e}\)&lt;/span&gt;。训练中，过载的专家 &lt;span class="math"&gt;\(b_e\)&lt;/span&gt; 调小，空闲的专家 &lt;span class="math"&gt;\(b_e\)&lt;/span&gt; 调大，以此做负载均衡，不需要额外的 auxiliary loss。这就是 &lt;code&gt;moe_load_balance_strategy = "deepseek"&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; 的来历（根据代码公式推导，非官方解释）&lt;/strong&gt;：每个专家的输出都过了 RMSNorm，所以 RMS &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;。权重 &lt;span class="math"&gt;\(w\)&lt;/span&gt; 归一化后和为 1，如果 8 个专家的输出近似不相关、权重也差不多，那么 &lt;span class="math"&gt;\(\sum_e (w_e/\sqrt{8})\, \mathbf y_e\)&lt;/span&gt; 的 RMS 约为 &lt;span class="math"&gt;\(\sqrt{8 \cdot (1/8)^2} = 1/\sqrt{8}\)&lt;/span&gt;。乘上 &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; 以后，routed 部分的 RMS 回到 &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;，和 shared expert（也是 RMS &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;）处在同一个量级。&lt;code&gt;ErgoConfig&lt;/code&gt; 的默认值也写成了 &lt;code&gt;8**0.5&lt;/code&gt;，和这个推导吻合。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;6.2 专家（公式 9）&lt;/h3&gt;
+&lt;p&gt;每个 routed expert 都是&lt;strong&gt;没有 gate 的两层 MLP&lt;/strong&gt;，激活函数是 ReLU²：&lt;/p&gt;
+&lt;div class="math"&gt;$$
+E_e(\mathbf x) = \mathbf W^{down}_e \, \operatorname{ReLU}(\mathbf W^{up}_e \mathbf x)^2,
+\qquad \mathbf W^{up}_e \in \mathbb R^{4096 \times 8192},\ \mathbf W^{down}_e \in \mathbb R^{8192 \times 4096}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+\mathbf y^{\text{routed}}_t = \sum_{e \in \mathcal T_t} w_{t,e} \cdot \operatorname{RMSNorm}_e\big(E_e(\mathbf x_t)\big)
+\tag{9}
+$$&lt;/div&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;ReLU² 没有 gate&lt;/strong&gt;：SwiGLU 每个专家要 3 个矩阵（gate/up/down），ReLU² 只要 2 个。中间维度相同时参数少了 1/3。ReLU² 来自 Primer（So et al., 2021），NVIDIA Nemotron 系列也在用，激活值稀疏，对量化和推理都比较友好。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;每个专家有自己的 RMSNorm&lt;/strong&gt;（权重 &lt;code&gt;[256, 8192]&lt;/code&gt;）：把各个专家输出的尺度拉齐，router 的权重 &lt;span class="math"&gt;\(w\)&lt;/span&gt; 就只负责“混合比例”，不用再管尺度。上面 &lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; 的推导也依赖这一点。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;6.3 共享专家（公式 10）&lt;/h3&gt;
+&lt;div class="math"&gt;$$
+\mathbf y^{\text{shared}}_t = \operatorname{RMSNorm}_s \big( \mathbf W^{down}_s \, \operatorname{ReLU}(\mathbf W^{up}_s \mathbf x_t)^2 \big),
+\qquad \mathbf W^{up}_s \in \mathbb R^{8192 \times 8192}
+$$&lt;/div&gt;
+&lt;div class="math"&gt;$$
+\mathbf y_t = \mathbf y^{\text{routed}}_t + \mathbf y^{\text{shared}}_t
+\tag{10}
+$$&lt;/div&gt;
+&lt;p&gt;共享专家的中间维度是 8192，相当于 2 个 routed expert，所有 token 都要经过它，权重固定为 1。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;层 0 不是 MoE&lt;/strong&gt;，而是一个大的 Dense FFN：&lt;span class="math"&gt;\(8192 \rightarrow 32768 \rightarrow 8192\)&lt;/span&gt;，同样是 ReLU²、没有 gate。第一层用 dense FFN 是 DeepSeek-V3（前 3 层）、Kimi K2 等模型的常见做法：最底层的表示还很“浅”，路由不稳定，用 dense 更容易训练。&lt;/p&gt;
+&lt;h3&gt;6.4 每个 token 实际算了多少&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;部分&lt;/th&gt;
+&lt;th&gt;每个 MoE 层的参数&lt;/th&gt;
+&lt;th&gt;每个 token 激活的参数&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;256 个 routed expert&lt;/td&gt;
+&lt;td&gt;256 × 2 × 8192 × 4096 = 17.2B&lt;/td&gt;
+&lt;td&gt;8 × 67.1M = 537M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;shared expert&lt;/td&gt;
+&lt;td&gt;134M&lt;/td&gt;
+&lt;td&gt;134M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;router&lt;/td&gt;
+&lt;td&gt;2.1M&lt;/td&gt;
+&lt;td&gt;2.1M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;激活比例只有 8/256 = 3.1%，这是 1.1T 模型只激活 55B 的主要原因。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;7 Decoder Layer：Sandwich Norm + Residual Gate&lt;/h2&gt;
+&lt;p&gt;&lt;img alt="block" src="/figures/20261205_04_amazon_ergo_decoder_block.svg"&gt;&lt;/p&gt;
+&lt;p&gt;这个结构适用于全部 64 层，各层只有 FFN 不同：层 0 是 Dense FFN，层 1–63 是 MoE。每一层有 &lt;strong&gt;4 个 RMSNorm 和 2 个 residual gate&lt;/strong&gt;：&lt;/p&gt;
+&lt;div class="math"&gt;$$
+\begin{aligned}
+\mathbf a &amp;amp;= \operatorname{Norm}_{\text{post-attn}}\Big( \operatorname{Attn}\big( \operatorname{Norm}_{\text{in}}(\mathbf x^{(l)}) \big) \Big) \\
+\mathbf x' &amp;amp;= \sigma(\mathbf w_a) \odot \mathbf a + \sqrt{1 - \sigma(\mathbf w_a)^2} \odot \mathbf x^{(l)} \\
+\mathbf f &amp;amp;= \operatorname{Norm}_{\text{post-ffn}}\Big( \operatorname{FFN}\big( \operatorname{Norm}_{\text{pre-ffn}}(\mathbf x') \big) \Big) \\
+\mathbf x^{(l+1)} &amp;amp;= \sigma(\mathbf w_f) \odot \mathbf f + \sqrt{1 - \sigma(\mathbf w_f)^2} \odot \mathbf x'
+\end{aligned}
+$$&lt;/div&gt;
+&lt;p&gt;其中 &lt;span class="math"&gt;\(\mathbf x^{(l)}\)&lt;/span&gt; 是第 &lt;span class="math"&gt;\(l\)&lt;/span&gt; 层的输入，也就是第 &lt;span class="math"&gt;\(l-1\)&lt;/span&gt; 层的输出（&lt;span class="math"&gt;\(\mathbf x^{(0)}\)&lt;/span&gt; 是 embedding 的输出），整个残差流都以 fp32 保存；&lt;span class="math"&gt;\(\mathbf w_a, \mathbf w_f \in \mathbb R^{8192}\)&lt;/span&gt; 是可学习参数，每个 hidden 维度一个，初始化为 0。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Sandwich norm&lt;/strong&gt;：分支的输入和输出各做一次 RMSNorm（Gemma 2/3 也是这样；Gemma Team, 2024; 2025）。分支输出被 norm 到 RMS &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;，残差流就不会因为某一层输出特别大而被“冲掉”。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Residual gate&lt;/strong&gt; 是 Ergo 比较特别的地方。代码里写的是&lt;/p&gt;
+&lt;pre&gt;&lt;code class="language-python"&gt;branch_gate   = sigmoid(w)
+residual_gate = sqrt(1 + branch_gate) * exp(-0.5 * softplus(w))
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;因为 &lt;span class="math"&gt;\(e^{-\frac12 \operatorname{softplus}(w)} = (1+e^w)^{-1/2} = \sqrt{1 - \sigma(w)}\)&lt;/span&gt;，所以&lt;/p&gt;
+&lt;div class="math"&gt;$$
+r = \sqrt{1+\sigma(w)} \cdot \sqrt{1-\sigma(w)} = \sqrt{1 - \sigma(w)^2}, \qquad g^2 + r^2 = 1
+$$&lt;/div&gt;
+&lt;p&gt;也就是说，&lt;strong&gt;分支系数和残差系数的平方和恒为 1&lt;/strong&gt;。如果分支输出和残差近似不相关、RMS 都 &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;，那么混合后的 RMS 仍然 &lt;span class="math"&gt;\(\approx 1\)&lt;/span&gt;。从公式看，这是一个&lt;strong&gt;保方差的残差连接&lt;/strong&gt;（这是我们的推导，Amazon 没有官方说明）：普通的 &lt;span class="math"&gt;\(\mathbf x + f(\mathbf x)\)&lt;/span&gt; 每过一层方差就会变大，堆 64 层以后残差流的尺度会一直增长，而这里尺度始终保持稳定。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;初始化 &lt;span class="math"&gt;\(w=0\)&lt;/span&gt; 时，&lt;span class="math"&gt;\(g = 0.5\)&lt;/span&gt;，&lt;span class="math"&gt;\(r = \sqrt{0.75} \approx 0.866\)&lt;/span&gt;，残差占主导。&lt;/li&gt;
+&lt;li&gt;&lt;span class="math"&gt;\(w \to -\infty\)&lt;/span&gt; 时 &lt;span class="math"&gt;\(g \to 0\)&lt;/span&gt;，这一层几乎被跳过；&lt;span class="math"&gt;\(w \to +\infty\)&lt;/span&gt; 时这一层的输出几乎替换掉残差。&lt;/li&gt;
+&lt;li&gt;每个维度有自己的 &lt;span class="math"&gt;\(w\)&lt;/span&gt;，模型可以对每个通道分别决定“记住多少旧信息，写入多少新信息”。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;在精度上，残差流、embedding、所有 norm、gate 参数和 router 都保持 fp32，只有 attention 和 FFN 分支内部的 matmul 用 BF16（专家权重是 MXFP4）。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;8 参数量与 MXFP4&lt;/h2&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;模块&lt;/th&gt;
+&lt;th&gt;参数量&lt;/th&gt;
+&lt;th&gt;每个 token 激活&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Attention（64 层 × 151M）&lt;/td&gt;
+&lt;td&gt;9.66B&lt;/td&gt;
+&lt;td&gt;9.66B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Routed experts（63 层 × 17.2B）&lt;/td&gt;
+&lt;td&gt;1082.3B&lt;/td&gt;
+&lt;td&gt;33.8B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Shared experts（63 层 × 134M）&lt;/td&gt;
+&lt;td&gt;8.46B&lt;/td&gt;
+&lt;td&gt;8.46B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Dense FFN（层 0）&lt;/td&gt;
+&lt;td&gt;0.54B&lt;/td&gt;
+&lt;td&gt;0.54B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Router + norm + gate&lt;/td&gt;
+&lt;td&gt;~0.3B&lt;/td&gt;
+&lt;td&gt;~0.3B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;输入 embedding&lt;/td&gt;
+&lt;td&gt;2.15B&lt;/td&gt;
+&lt;td&gt;（查表）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;LM head&lt;/td&gt;
+&lt;td&gt;2.15B&lt;/td&gt;
+&lt;td&gt;2.15B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;strong&gt;合计&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;1.106T&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;54.8B&lt;/strong&gt;（不含输入 embedding）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;和 README 写的“1.1T total / 55B active”一致。可以看到 &lt;strong&gt;98% 的参数都在 routed expert 里&lt;/strong&gt;，所以只量化专家就能把模型体积压下来（MX 格式见 Open Compute Project, 2023）：&lt;/p&gt;
+&lt;div class="math"&gt;$$
+1082.3\text{B} \times \frac{4.25\ \text{bit}}{8} + 21\text{B} \times 2\ \text{B} + 2.15\text{B} \times 4\ \text{B} \approx 626\ \text{GB}
+$$&lt;/div&gt;
+&lt;p&gt;这里 4.25 bit = 4 bit 的 E2M1 值，加上每 32 个元素分摊的 8 bit E8M0 scale。算出来正好是 HF 页面上 MXFP4 版本的 626 GB 下载大小（BF16 版本是 2.22 TB）。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;9 与 DeepSeek-V3 的对比&lt;/h2&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;&lt;/th&gt;
+&lt;th&gt;DeepSeek-V3&lt;/th&gt;
+&lt;th&gt;Amazon Ergo&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;总参数 / 激活&lt;/td&gt;
+&lt;td&gt;671B / 37B&lt;/td&gt;
+&lt;td&gt;1.1T / 55B&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;层数 / hidden&lt;/td&gt;
+&lt;td&gt;61 / 7168&lt;/td&gt;
+&lt;td&gt;64 / 8192&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Attention&lt;/td&gt;
+&lt;td&gt;MLA（低秩压缩 KV，&lt;span class="math"&gt;\(d_c = 512\)&lt;/span&gt;）&lt;/td&gt;
+&lt;td&gt;GQA-8 + 3:1 Sliding(512)/Global&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;位置编码&lt;/td&gt;
+&lt;td&gt;解耦 RoPE（64 维）&lt;/td&gt;
+&lt;td&gt;Sliding 层 RoPE，Global 层 NoPE&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;QK-Norm&lt;/td&gt;
+&lt;td&gt;无（&lt;span class="math"&gt;\(c^Q\)&lt;/span&gt;、&lt;span class="math"&gt;\(c^{KV}\)&lt;/span&gt; 有 norm）&lt;/td&gt;
+&lt;td&gt;有&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Dense 层&lt;/td&gt;
+&lt;td&gt;前 3 层&lt;/td&gt;
+&lt;td&gt;前 1 层&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;专家&lt;/td&gt;
+&lt;td&gt;256 选 8，SwiGLU，中间维 2048&lt;/td&gt;
+&lt;td&gt;256 选 8，ReLU²（无 gate），中间维 4096&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;共享专家&lt;/td&gt;
+&lt;td&gt;1 个&lt;/td&gt;
+&lt;td&gt;1 个（中间维 8192），输出有 RMSNorm&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Router&lt;/td&gt;
+&lt;td&gt;sigmoid + bias 负载均衡，&lt;span class="math"&gt;\(\times 2.5\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;sigmoid + bias 负载均衡，&lt;span class="math"&gt;\(\times \sqrt{8}\)&lt;/span&gt;，专家输出 RMSNorm&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;残差&lt;/td&gt;
+&lt;td&gt;Pre-Norm，&lt;span class="math"&gt;\(\mathbf x + f(\mathbf x)\)&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;Sandwich Norm + 保方差 residual gate&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;上下文&lt;/td&gt;
+&lt;td&gt;128K&lt;/td&gt;
+&lt;td&gt;1M&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;两者降低 KV cache 的思路不同。MLA 是在&lt;strong&gt;每一层内部&lt;/strong&gt;压缩 KV 的维度；Ergo 是在&lt;strong&gt;层与层之间&lt;/strong&gt;做取舍，大部分层只看局部窗口，只有 1/4 的层保留完整历史。Ergo 的方案对推理引擎更友好：GQA 和 sliding window 是 vLLM / SGLang / FlashAttention 早就支持的标准算子，不需要像 MLA 那样专门写 kernel 来做矩阵吸收。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2&gt;10 小结&lt;/h2&gt;
+&lt;p&gt;Amazon Ergo 的架构可以概括为以下几点：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;Attention 省 KV cache&lt;/strong&gt;：GQA（64/8）乘以 Sliding(512)/Global 的 3:1 混合，1M 上下文时 KV cache 约 64 GiB，是 MHA 的 1/32。Global 层用 NoPE，避免 RoPE 在超长上下文上的外推问题。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;MoE 稀疏度高&lt;/strong&gt;：256 选 8 + 1 个共享专家，98% 的参数在专家里，激活比例 3%。ReLU² 去掉 gate 矩阵后，每个专家少了 1/3 参数，可以把中间维度做到 4096。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;到处都在控制尺度&lt;/strong&gt;：QK-Norm、专家输出 RMSNorm、&lt;span class="math"&gt;\(\sqrt{8}\)&lt;/span&gt; 缩放、sandwich norm、&lt;span class="math"&gt;\(g^2+r^2=1\)&lt;/span&gt; 的 residual gate，再加上 fp32 的残差流和 norm。从代码看，这些设计都在做同一件事：让 64 层、1.1T 参数的模型在训练和低精度推理时，数值尺度保持稳定。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;为部署设计&lt;/strong&gt;：只用 MXFP4 量化专家权重，模型 626 GB，单个 8×B200/GB200 节点就能放下。所有算子都是推理框架已有的标准实现。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;hr&gt;
+&lt;h2&gt;参考文献&lt;/h2&gt;
+&lt;p&gt;Amazon FMR. Ergo. Hugging Face model card, 2026. URL &lt;a href="https://huggingface.co/Amazon-FMR/Ergo"&gt;https://huggingface.co/Amazon-FMR/Ergo&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;DeepSeek-AI. DeepSeek-V3 technical report. &lt;em&gt;arXiv preprint arXiv:2412.19437&lt;/em&gt;, 2024.&lt;/p&gt;
+&lt;p&gt;Gemma Team. Gemma 2: Improving open language models at a practical size. &lt;em&gt;arXiv preprint arXiv:2408.00118&lt;/em&gt;, 2024.&lt;/p&gt;
+&lt;p&gt;Gemma Team. Gemma 3 technical report. &lt;em&gt;arXiv preprint arXiv:2503.19786&lt;/em&gt;, 2025.&lt;/p&gt;
+&lt;p&gt;Meta AI. The Llama 4 herd: The beginning of a new era of natively multimodal AI innovation. Blog post, 2025. URL &lt;a href="https://ai.meta.com/blog/llama-4-multimodal-intelligence/"&gt;https://ai.meta.com/blog/llama-4-multimodal-intelligence/&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Open Compute Project. OCP Microscaling Formats (MX) specification, version 1.0. Technical specification, 2023. URL &lt;a href="https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf"&gt;https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;David R. So, Wojciech Mańke, Hanxiao Liu, Zihang Dai, Noam Shazeer, and Quoc V. Le. Primer: Searching for efficient transformers for language modeling. In &lt;em&gt;Advances in Neural Information Processing Systems (NeurIPS)&lt;/em&gt;, 2021.&lt;/p&gt;
+&lt;p&gt;Thomas Wolf, Lysandre Debut, Victor Sanh, Julien Chaumond, Clement Delangue, Anthony Moi, Pierric Cistac, Tim Rault, Rémi Louf, Morgan Funtowicz, Joe Davison, Sam Shleifer, Patrick von Platen, Clara Ma, Yacine Jernite, Julien Plu, Canwen Xu, Teven Le Scao, Sylvain Gugger, Mariama Drame, Quentin Lhoest, and Alexander M. Rush. Transformers: State-of-the-art natural language processing. In &lt;em&gt;Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing: System Demonstrations&lt;/em&gt;, pp. 38–45, 2020. Ergo 实现：&lt;code&gt;modeling_ergo.py&lt;/code&gt; / &lt;code&gt;configuration_ergo.py&lt;/code&gt;，URL &lt;a href="https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo"&gt;https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;本站相关文章：&lt;a href="https://songhuiming.github.io/pages/2025/03/20/deepseek-v3-multi-head-latent-attention-mla/"&gt;DeepSeek V3 Multi-head Latent Attention (MLA)&lt;/a&gt;&lt;/p&gt;
+&lt;script type="text/javascript"&gt;if (!document.getElementById('mathjaxscript_pelican_#%@#$@#')) {
+    var align = "center",
+        indent = "0em",
+        linebreak = "false";
+
+    if (false) {
+        align = (screen.width &lt; 768) ? "left" : align;
+        indent = (screen.width &lt; 768) ? "0em" : indent;
+        linebreak = (screen.width &lt; 768) ? 'true' : linebreak;
+    }
+
+    var mathjaxscript = document.createElement('script');
+    mathjaxscript.id = 'mathjaxscript_pelican_#%@#$@#';
+    mathjaxscript.type = 'text/javascript';
+    mathjaxscript.src = 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.3/latest.js?config=TeX-AMS-MML_HTMLorMML';
+
+    var configscript = document.createElement('script');
+    configscript.type = 'text/x-mathjax-config';
+    configscript[(window.opera ? "innerHTML" : "text")] =
+        "MathJax.Hub.Config({" +
+        "    config: ['MMLorHTML.js']," +
+        "    TeX: { extensions: ['AMSmath.js','AMSsymbols.js','noErrors.js','noUndefined.js','color.js'], equationNumbers: { autoNumber: 'none' } }," +
+        "    jax: ['input/TeX','input/MathML','output/HTML-CSS']," +
+        "    extensions: ['tex2jax.js','mml2jax.js','MathMenu.js','MathZoom.js']," +
+        "    displayAlign: '"+ align +"'," +
+        "    displayIndent: '"+ indent +"'," +
+        "    showMathMenu: true," +
+        "    messageStyle: 'normal'," +
+        "    tex2jax: { " +
+        "        inlineMath: [ ['\\\\(','\\\\)'] ], " +
+        "        displayMath: [ ['$$','$$'] ]," +
+        "        processEscapes: true," +
+        "        preview: 'TeX'," +
+        "    }, " +
+        "    'HTML-CSS': { " +
+        "        availableFonts: ['STIX', 'TeX']," +
+        "        preferredFont: 'STIX'," +
+        "        styles: { '.MathJax_Display, .MathJax .mo, .MathJax .mi, .MathJax .mn': {color: 'inherit ! important'} }," +
+        "        linebreaks: { automatic: "+ linebreak +", width: '90% container' }," +
+        "    }, " +
+        "}); " +
+        "if ('default' !== 'default') {" +
+            "MathJax.Hub.Register.StartupHook('HTML-CSS Jax Ready',function () {" +
+                "var VARIANT = MathJax.OutputJax['HTML-CSS'].FONTDATA.VARIANT;" +
+                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
+                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
+                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
+                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
+            "});" +
+            "MathJax.Hub.Register.StartupHook('SVG Jax Ready',function () {" +
+                "var VARIANT = MathJax.OutputJax.SVG.FONTDATA.VARIANT;" +
+                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
+                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
+                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
+                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
+            "});" +
+        "}";
+
+    (document.body || document.getElementsByTagName('head')[0]).appendChild(configscript);
+    (document.body || document.getElementsByTagName('head')[0]).appendChild(mathjaxscript);
+}
+&lt;/script&gt;</content><category term="Python"></category><category term="LLM"></category><category term="MoE"></category><category term="attention"></category><category term="GQA"></category><category term="sliding window"></category></entry><entry><title>FlashAttention：从 Online Softmax 分块计算到 FlashAttention-4</title><link href="/pages/2026/11/26/flashattention-quan-jie-cong-online-softmax-fen-kuai-ji-suan-dao-blackwell-shang-de-flashattention-4/" rel="alternate"></link><published>2026-11-26T00:00:00-06:00</published><updated>2026-11-26T00:00:00-06:00</updated><author><name>Huiming Song</name></author><id>tag:None,2026-11-26:/pages/2026/11/26/flashattention-quan-jie-cong-online-softmax-fen-kuai-ji-suan-dao-blackwell-shang-de-flashattention-4/</id><summary type="html">&lt;p&gt;&lt;img alt="roadmap" src="/figures/20261126_flash_attention_roadmap.svg"&gt;&lt;/p&gt;
 &lt;blockquote&gt;
 &lt;p&gt;&lt;strong&gt;摘要.&lt;/strong&gt; Attention 是 Transformer 中唯一随序列长度 &lt;span class="math"&gt;\(N\)&lt;/span&gt; 平方增长的算子。标准实现把 &lt;span class="math"&gt;\(N\times N\)&lt;/span&gt; 的打分矩阵 &lt;span class="math"&gt;\(S\)&lt;/span&gt; 与概率矩阵 &lt;span class="math"&gt;\(P\)&lt;/span&gt; 写回 HBM，&lt;strong&gt;慢的不是计算 …&lt;/strong&gt;&lt;/p&gt;&lt;/blockquote&gt;&lt;script type='text/javascript'&gt;if (!document.getElementById('mathjaxscript_pelican_#%@#$@#')) {
     var align = "center",
@@ -18745,231 +20355,4 @@ flash('Total IFRS9 1 year EL is: ' + str(output[3]) + ', Total IFRS9 1 year PD i
 &lt;h3&gt;Reference&lt;/h3&gt;
 &lt;ol&gt;
 &lt;li&gt;&lt;a href="https://stackoverflow.com/questions/11556958/sending-data-from-html-form-to-a-python-script-in-flask"&gt;Sending data from HTML form to a Python script in Flask&lt;/a&gt;&lt;/li&gt;
-&lt;/ol&gt;</content><category term="python"></category><category term="python"></category></entry><entry><title>Gradient Descent in solving linear regression and logistic regression</title><link href="/pages/2017/05/13/gradient-descent-in-solving-linear-regression-and-logistic-regression/" rel="alternate"></link><published>2017-05-13T00:00:00-05:00</published><updated>2017-05-13T00:00:00-05:00</updated><author><name>Huiming Song</name></author><id>tag:None,2017-05-13:/pages/2017/05/13/gradient-descent-in-solving-linear-regression-and-logistic-regression/</id><summary type="html">&lt;p&gt;use linear regression and logistic regression as examples to show how gradient descent is used to minimize the loss function or to maximize the target function.&lt;/p&gt;</summary><content type="html">&lt;pre&gt;&lt;code class="language-python"&gt;import numpy as np, pandas as pd
-from matplotlib import pyplot as plt
-import math
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;Gradient Descent is one of the optimization method by changing the parameters values in the negative gradient direction.&lt;/p&gt;
-&lt;p&gt;Let us assume the multi-variable function &lt;span class="math"&gt;\(F(\theta|x)\)&lt;/span&gt; is differenable about &lt;span class="math"&gt;\(\theta\)&lt;/span&gt;. It is first order differentation to &lt;span class="math"&gt;\(x\)&lt;/span&gt; is denoted as &lt;span class="math"&gt;\(\triangledown F(\theta|x)\)&lt;/span&gt;. To find the maximum(mimimum) of &lt;span class="math"&gt;\(F(\theta|x)\)&lt;/span&gt; by iteration, we will let the parameter &lt;span class="math"&gt;\(\theta\)&lt;/span&gt; change its value a little every time. The value changed along the gradient direction will be the fastest way to converge. So, from iteration &lt;span class="math"&gt;\(\theta^{i}\)&lt;/span&gt; to iteration &lt;span class="math"&gt;\(\theta^{i+1}\)&lt;/span&gt; we will let
-&lt;/p&gt;
-&lt;div class="math"&gt;$$ \theta^{i + 1} = \theta^{i} - \lambda \cdot \triangledown F\left(\theta^{i}|x\right)$$&lt;/div&gt;
-&lt;p&gt; where &lt;span class="math"&gt;\(\lambda\)&lt;/span&gt; is called learning rate.&lt;/p&gt;
-&lt;p&gt;In the following two examples will be shown how gradient descent works to find the solution: one is for linear regression(which has closed-form solution) and the other is for logistic regression(which does not have closed-form solution).&lt;/p&gt;
-&lt;p&gt;&lt;img alt="alt text" src="/figures/20170513_gradient_descent_linreg_animation.gif" title="Linear Regression"&gt;
-&lt;img alt="alt text" src="/figures/20170513_gradient_descent_logistic_animation.gif" title="Logistic Regression"&gt;&lt;/p&gt;
-&lt;h2&gt;Example 1: Linear regression&lt;/h2&gt;
-&lt;p&gt;A simple example of linear regression function can be written as&lt;/p&gt;
-&lt;div class="math"&gt;$$y_i = \alpha_0 + \alpha_1 \times x_i + \epsilon_i, ~~~ i = 1 \cdots n$$&lt;/div&gt;
-&lt;p&gt;we can write it in vector form as &lt;/p&gt;
-&lt;div class="math"&gt;$$ Y = XW + \epsilon $$&lt;/div&gt;
-&lt;p&gt;where &lt;/p&gt;
-&lt;div class="math"&gt;$$W = [\alpha_0, \alpha_1]'$$&lt;/div&gt;
-&lt;p&gt;The target is to minimize the &lt;a href="https://en.wikipedia.org/wiki/Mean_squared_error"&gt;Mean Square Error(mse)&lt;/a&gt; function defined as&lt;/p&gt;
-&lt;div class="math"&gt;$$MSE = \frac{1}{n}\sum_{i=1}^{n}\left(y_i - \alpha_0 - \alpha_1 \times x_i \right)^{2} = \frac{1}{n} (Y - XW)'(Y-XW)$$&lt;/div&gt;
-&lt;p&gt;We will call its main part  Loss function :&lt;/p&gt;
-&lt;div class="math"&gt;$$ L = (Y - XW)'(Y-XW)$$&lt;/div&gt;
-&lt;p&gt;As introducted above, the gradient of the loss function to the parameter &lt;span class="math"&gt;\(W\)&lt;/span&gt; is:&lt;/p&gt;
-&lt;div class="math"&gt;\begin{aligned}
- \frac{\partial L}{\partial W}  &amp;amp; = \frac{\partial ( (Y - XW)'(Y-XW))}{\partial W}  \\
- &amp;amp; = \frac{\partial (Y'Y - 2W'X'Y  + W'X'XW)}{\partial W} \\
- &amp;amp;= -2X'(Y - XW)
-\end{aligned}&lt;/div&gt;
-&lt;p&gt;Now we will show how to use this gradient to find the final value of &lt;span class="math"&gt;\(W\)&lt;/span&gt;.&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;ns = 100
-x = np.c_[np.ones(ns), np.linspace(0, 10, ns)]
-y = x.dot([[3], [8]]) + np.random.normal(0, 1, ns).reshape(-1, 1)
-
-def loss(w):
-    e = y - x.dot(w)
-    return e.T.dot(e)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;The initial value of &lt;span class="math"&gt;\(W\)&lt;/span&gt; will be &lt;/p&gt;
-&lt;div class="math"&gt;$$W_0 = [0, 0]'$$&lt;/div&gt;
-&lt;p&gt;For each loop, &lt;/p&gt;
-&lt;div class="math"&gt;$$W_{i+1} = W_i - \frac{\partial L}{\partial W} \times \lambda$$&lt;/div&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;w0 = np.array([0.0, 0.0]).reshape(2, 1)
-learning_rate = 0.00001
-
-i = 0
-w = w0
-while True:
-    l1 = loss(w)
-    dldw = -2 * x.T.dot(y - x.dot(w))
-    w_new = w - dldw * learning_rate
-    l2 = loss(w_new)
-    w = w_new
-    i += 1
-    if i &amp;gt; 10000 or abs(l1 - l2) &amp;lt; 0.00001:
-        break
-
-print(&amp;quot;The final value from gradient descent is alpha_0 = %.2f, alpha_1 = %.2f&amp;quot; %(w[0], w[1]))
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code&gt;The final value from gradient descent is alpha_0 = 2.41, alpha_1 = 8.09
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;&lt;img alt="alt text" src="/figures/20170513_gradient_descent_linreg_animation.gif" title="Linear Regression"&gt;&lt;/p&gt;
-&lt;p&gt;For linear regression, we have the analytical solution(or closed-form solution) in the form:&lt;/p&gt;
-&lt;div class="math"&gt;$$W = (X'X)^{-1}X'Y$$&lt;/div&gt;
-&lt;p&gt;So the analytical solution can be calculated directly in python. The analytical solution is: constant = 2.73 and the slope is 8.02.&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;regres = np.linalg.inv((x.T.dot(x))).dot(x.T.dot(y))
-print(&amp;quot;The regression result is alpha_0 = {0:.2f}, alpha_1 = {1:.2f}&amp;quot;.format(round(regres[0], 2), round(regres[1], 2)))
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code&gt;The regression result is alpha_0 = 2.43, alpha_1 = 8.09
-&lt;/code&gt;&lt;/pre&gt;
-&lt;h2&gt;Logistic Regression&lt;/h2&gt;
-&lt;p&gt;Random variable &lt;span class="math"&gt;\(Y\)&lt;/span&gt; has &lt;a href="https://en.wikipedia.org/wiki/Bernoulli_distribution"&gt;Bernoulli distribution&lt;/a&gt;:
-&lt;/p&gt;
-&lt;div class="math"&gt;$$
-    Y=\left\{
-                \begin{array}{ll}
-                  1, \mbox{with probability} ~p\\
-                  0, \mbox{with probability} ~1 - p\\
-                \end{array}
-              \right.
- $$&lt;/div&gt;
-&lt;p&gt;Here &lt;span class="math"&gt;\(p\)&lt;/span&gt; is the function of &lt;span class="math"&gt;\(X\)&lt;/span&gt; given parameters &lt;span class="math"&gt;\(W\)&lt;/span&gt;: &lt;span class="math"&gt;\(p = p(X|W)\)&lt;/span&gt;.&lt;/p&gt;
-&lt;p&gt;The logit function is&lt;/p&gt;
-&lt;div class="math"&gt;\begin{aligned}
-       &amp;amp; ~~~~ \log \frac{p(X|W)}{1 - p(X|W)} = XW + \epsilon   \\\\
-       &amp;amp; ==&amp;gt; p(X|W) = \frac{\exp(XW)}{ 1 + \exp(XW)}   \triangleq  h(W, X)
-\end{aligned}&lt;/div&gt;
-&lt;p&gt;here both &lt;span class="math"&gt;\(X\)&lt;/span&gt; and &lt;span class="math"&gt;\(W\)&lt;/span&gt; are vectors(shall be written as &lt;span class="math"&gt;\(\vec{X}\)&lt;/span&gt; and &lt;span class="math"&gt;\(\vec{W}\)&lt;/span&gt;)&lt;/p&gt;
-&lt;p&gt;So the likelihood funciton can be written as &lt;/p&gt;
-&lt;div class="math"&gt;\begin{aligned}
-    L(X, W) = \prod_{i=1}^{n} p\left(X_i|W\right)^{y_i} \left(1 - p\left(X_i|W\right)\right)^{(1 - y_i)}  
-\end{aligned}&lt;/div&gt;
-&lt;p&gt;To max the likelihood function is the same as maximizing the log-likelihood funtion. The log-likelihood function is&lt;/p&gt;
-&lt;div class="math"&gt;\begin{aligned}
-    LL(X, W) &amp;amp;= \log(L(X, W))  \\\\
-             &amp;amp;= \log\left(\prod_{i=1}^{n} p(X_i|W)^{y_i} (1 - p(X_i|W))^{(1 - y_i)}\right)  \\\\
-             &amp;amp;= \sum_{i=1}^n \left[ y_i \log(p(X_i|W)) + (1 - y_i) \log(1 - p(X_i|W)) \right]
-\end{aligned}&lt;/div&gt;
-&lt;p&gt;from this we can get the gradient of &lt;span class="math"&gt;\(W\)&lt;/span&gt; is &lt;/p&gt;
-&lt;div class="math"&gt;\begin{aligned}
-    \frac{\partial LL(X, W)}{\partial W} = \sum_{i=1}^n \left( h(W, X_i) - y_i \right) X_i 
-\end{aligned}&lt;/div&gt;
-&lt;p&gt;where
-&lt;/p&gt;
-&lt;div class="math"&gt;$$
- h(W, X_i) = \frac{\exp(X_i W)}{ 1 + \exp(X_i W)}
-$$&lt;/div&gt;
-&lt;p&gt;Next an example is shown how to use gradient descent to find the solution of &lt;span class="math"&gt;\(W\)&lt;/span&gt; to maximize the likelihood function.The link function is of the form:&lt;/p&gt;
-&lt;div class="math"&gt;$$\log \frac{p}{1-p} = \beta_0 + \beta_1 x_1 + \beta_2 x_2$$&lt;/div&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;w = np.array([1, 2, 5]).reshape(3, 1)
-np.random.seed(99)
-x = np.c_[np.ones(100).reshape(100, 1), np.random.normal(0, 2, 200).reshape(100, 2)]
-s = x.dot(w) + np.random.normal(0, 1, 100).reshape(100, 1) 
-p = np.exp(s) / (1 + np.exp(s)) 
-y = np.random.binomial(1, p).reshape(100, 1)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;def sgd(x, y, w):
-    expval = np.exp(x[:, :].dot(w))
-    return np.sum([expval / (1 + expval) - y] * x, axis = 1).reshape(3, -1)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;w0 = np.zeros(3).reshape(3, 1)
-learning_rate = 0.01
-
-i = 0
-w = w0
-while True:
-    dlldw = sgd(x, y, w)
-    w_new = w - dlldw * learning_rate
-    i += 1
-    if i &amp;gt; 1000 or sum((w - w_new)**2)&amp;lt;0.00001:
-        break
-    w = w_new
-
-print(&amp;quot;The fitting result from gradient descent is beta0 = %.2f, beta1 = %.2f, beta2 = %.2f&amp;quot; %(w[0], w[1], w[2]))
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code&gt;The fitting result from gradient descent is beta0 = 1.09, beta1 = 1.82, beta2 = 5.20
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;plt.scatter(x[y.reshape(100, ) ==1, 1], x[y.reshape(100, ) ==1, 2], color = &amp;quot;#aa66cc&amp;quot;, label = &amp;quot;Y = 1&amp;quot;)
-plt.scatter(x[y.reshape(100, ) ==0, 1], x[y.reshape(100, ) ==0, 2], color = &amp;quot;#00aabb&amp;quot;, label = &amp;quot;Y = 0&amp;quot;)
-plt.plot(x[:, 1], -0.2 - 0.4 * x[:, 1], color = &amp;quot;#4285F4&amp;quot;, label = &amp;quot;True Separation Line&amp;quot;)
-plt.plot(x[:, 1], -x[:, :2].dot(w[:2, 0] / w[2, 0]), color = &amp;quot;#00C851&amp;quot;, label = &amp;quot;Fitted Separation Line&amp;quot;)
-plt.xlabel(&amp;quot;X1&amp;quot;, color = '#42a5f5', size = &amp;quot;18&amp;quot;)
-h = plt.ylabel('X2', color = '#42a5f5', size = &amp;quot;18&amp;quot;)
-h.set_rotation(0)
-plt.title(&amp;quot;Logistic Regression Separation Line&amp;quot;, color = &amp;quot;#42a5f5&amp;quot;, size = &amp;quot;18&amp;quot;)
-plt.legend(loc=2)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;&lt;img alt="png" src="/figures/20170513_gradient_descent_logistic_01.png"&gt;&lt;/p&gt;
-&lt;p&gt;&lt;img alt="alt text" src="/figures/20170513_gradient_descent_logistic_animation.gif" title="Logistic Regression"&gt;&lt;/p&gt;
-&lt;p&gt;The same as linear regression, we can use &lt;code&gt;sklearn&lt;/code&gt;(it also use gradient method to solve) or &lt;code&gt;statsmodels&lt;/code&gt;(it is the same as traditional method like R or SAS did) to get the regression result for this example:&lt;/p&gt;
-&lt;pre&gt;&lt;code class="language-python"&gt;from sklearn.linear_model import LogisticRegression
-logfit = LogisticRegression()
-logfit.fit(x, y)
-sklearn_w = logfit.coef_[0]
-print(&amp;quot;The fitting result from gradient descent is beta0 = %.2f, beta1 = %.2f, beta2 = %.2f&amp;quot; %(sklearn_w[0], sklearn_w[1], sklearn_w[2]))
-
-# import statsmodels.formula.api as smf
-# import statsmodels.api as sm
-# import pandas as pd
-# mydata = pd.DataFrame(np.c_[x, y], columns = [&amp;quot;const&amp;quot;, &amp;quot;x1&amp;quot;, &amp;quot;x2&amp;quot;, &amp;quot;y&amp;quot;])
-# mod1 = smf.glm(formula = &amp;quot;y ~ x1 + x2&amp;quot;, data=mydata, family=sm.families.Binomial()).fit()
-# print (mod1.params)
-&lt;/code&gt;&lt;/pre&gt;
-&lt;pre&gt;&lt;code&gt;The fitting result from gradient descent is beta0 = 0.27, beta1 = 0.95, beta2 = 2.72
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;&lt;a href="https://mdbootstrap.com/css/colors/"&gt;bootstrap color hex value&lt;/a&gt;&lt;/p&gt;
-&lt;script type="text/javascript"&gt;if (!document.getElementById('mathjaxscript_pelican_#%@#$@#')) {
-    var align = "center",
-        indent = "0em",
-        linebreak = "false";
-
-    if (false) {
-        align = (screen.width &lt; 768) ? "left" : align;
-        indent = (screen.width &lt; 768) ? "0em" : indent;
-        linebreak = (screen.width &lt; 768) ? 'true' : linebreak;
-    }
-
-    var mathjaxscript = document.createElement('script');
-    mathjaxscript.id = 'mathjaxscript_pelican_#%@#$@#';
-    mathjaxscript.type = 'text/javascript';
-    mathjaxscript.src = 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.3/latest.js?config=TeX-AMS-MML_HTMLorMML';
-
-    var configscript = document.createElement('script');
-    configscript.type = 'text/x-mathjax-config';
-    configscript[(window.opera ? "innerHTML" : "text")] =
-        "MathJax.Hub.Config({" +
-        "    config: ['MMLorHTML.js']," +
-        "    TeX: { extensions: ['AMSmath.js','AMSsymbols.js','noErrors.js','noUndefined.js','color.js'], equationNumbers: { autoNumber: 'none' } }," +
-        "    jax: ['input/TeX','input/MathML','output/HTML-CSS']," +
-        "    extensions: ['tex2jax.js','mml2jax.js','MathMenu.js','MathZoom.js']," +
-        "    displayAlign: '"+ align +"'," +
-        "    displayIndent: '"+ indent +"'," +
-        "    showMathMenu: true," +
-        "    messageStyle: 'normal'," +
-        "    tex2jax: { " +
-        "        inlineMath: [ ['\\\\(','\\\\)'] ], " +
-        "        displayMath: [ ['$$','$$'] ]," +
-        "        processEscapes: true," +
-        "        preview: 'TeX'," +
-        "    }, " +
-        "    'HTML-CSS': { " +
-        "        availableFonts: ['STIX', 'TeX']," +
-        "        preferredFont: 'STIX'," +
-        "        styles: { '.MathJax_Display, .MathJax .mo, .MathJax .mi, .MathJax .mn': {color: 'inherit ! important'} }," +
-        "        linebreaks: { automatic: "+ linebreak +", width: '90% container' }," +
-        "    }, " +
-        "}); " +
-        "if ('default' !== 'default') {" +
-            "MathJax.Hub.Register.StartupHook('HTML-CSS Jax Ready',function () {" +
-                "var VARIANT = MathJax.OutputJax['HTML-CSS'].FONTDATA.VARIANT;" +
-                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
-                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
-                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
-                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
-            "});" +
-            "MathJax.Hub.Register.StartupHook('SVG Jax Ready',function () {" +
-                "var VARIANT = MathJax.OutputJax.SVG.FONTDATA.VARIANT;" +
-                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
-                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
-                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
-                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
-            "});" +
-        "}";
-
-    (document.body || document.getElementsByTagName('head')[0]).appendChild(configscript);
-    (document.body || document.getElementsByTagName('head')[0]).appendChild(mathjaxscript);
-}
-&lt;/script&gt;</content><category term="python"></category><category term="python"></category><category term="deep learning"></category><category term="data mining"></category></entry></feed>
+&lt;/ol&gt;</content><category term="python"></category><category term="python"></category></entry></feed>

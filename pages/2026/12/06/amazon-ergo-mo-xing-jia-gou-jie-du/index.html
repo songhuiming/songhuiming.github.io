@@ -1,0 +1,1810 @@
+<!DOCTYPE html>
+<!--[if IEMobile 7 ]><html class="no-js iem7"><![endif]-->
+<!--[if lt IE 9]><html class="no-js lte-ie8"><![endif]-->
+<!--[if (gt IE 8)|(gt IEMobile 7)|!(IEMobile)|!(IE)]><!--><html class="no-js" lang="en"><!--<![endif]-->
+<head>
+  <meta charset="utf-8">
+  <title>Amazon Ergo 模型架构解读：GQA + Sliding/Global 混合注意力 + 256 专家 MoE &mdash; pydata: Huiming's learning notes</title>
+  <meta name="author" content="shm">
+
+
+
+
+
+
+  <!-- http://t.co/dKP3o1e -->
+  <meta name="HandheldFriendly" content="True">
+  <meta name="MobileOptimized" content="320">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+    <link href="/favicon.png" rel="icon">
+
+  <link href="/theme/css/main.css" media="screen, projection"
+        rel="stylesheet" type="text/css">
+
+  <link href="//fonts.googleapis.com/css?family=PT+Serif:regular,italic,bold,bolditalic"
+        rel="stylesheet" type="text/css">
+  <link href="//fonts.googleapis.com/css?family=PT+Sans:regular,italic,bold,bolditalic"
+        rel="stylesheet" type="text/css">
+</head>
+
+<body>
+  <header role="banner"><header>
+  <h1><a href="/">pydata: Huiming's learning notes</a></h1>
+    <h2>Keep Looking, Don't Settle</h2>
+</header>
+
+<script>
+window.MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],  // 允许 $...$ 和 \( ... \) 作为行内公式
+    displayMath: [['$$', '$$'], ['\\[', '\\]']],  // 允许 $$...$$ 和 \[ ... \] 作为块级公式
+    processEscapes: true,  // 允许在公式中使用转义符，如 \$ 表示美元符号
+    processEnvironments: true  // 允许解析 \begin{equation} ... \end{equation} 等数学环境
+  },
+  options: {
+    skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre'],  // 跳过某些 HTML 标签，防止错误解析
+    renderActions: {
+      addMenu: []  // 移除右键菜单
+    }
+  }
+};
+
+window.addEventListener('load', () => {
+  document.querySelectorAll("mjx-container").forEach(x => {
+    x.parentElement.classList.add('has-jax');  // 使用 classList.add() 避免字符串拼接错误
+  });
+});
+</script>
+<script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script></header>
+  <nav role="navigation">
+
+<form action="https://www.google.com/search" method="get">
+    <fieldset role="search">
+       <input type="hidden" name="q" value="site:songhuiming.github.io" />
+       <input class="search" type="text" name="q" results="0" placeholder="Search"/>
+    </fieldset>
+</form>
+
+
+<ul class="main-navigation">
+    <li><a href="/functions/archives.html">Archives</a></li>
+      <li >
+        <a href="/category/career-growth.html">Career growth</a>
+      </li>
+      <li >
+        <a href="/category/linux.html">Linux</a>
+      </li>
+      <li class="active">
+        <a href="/category/python.html">Python</a>
+      </li>
+      <li >
+        <a href="/category/rthers.html">Rthers</a>
+      </li>
+</ul></nav>
+  <div id="main">
+    <div id="content">
+<div>
+  <article class="hentry" role="article">
+<header>
+      <h1 class="entry-title">Amazon Ergo 模型架构解读：GQA + Sliding/Global 混合注意力 + 256 专家 MoE</h1>
+    <p class="meta">
+<time datetime="2026-12-06T00:00:00-06:00" pubdate>Sun 06 December 2026</time>    </p>
+</header>
+
+  <div class="entry-content"><p><strong><a href="#english-version">English Version</a></strong> | <strong><a href="#chinese-version">Chinese Version 中文版</a></strong></p>
+<p><a id="english-version"></a></p>
+<h1>English Version</h1>
+<p><img alt="overview" src="/figures/20261205_00_amazon_ergo_attention.svg"></p>
+<blockquote>
+<p>Abstract. Amazon Ergo is an open-weight model released by Amazon FMR on 2026-12-01, aimed at software engineering and agent tasks: 1.1T total parameters, 55B active parameters, and a 1M-token context. Instead of DeepSeek-V3's MLA, it uses a more "plain" combination: GQA (64 Q heads / 8 KV heads) + a 3:1 mix of Sliding-Window (512) and Global attention (the Global layers use no positional encoding) + a 256-choose-8 MoE with 1 shared expert. It also has several less common details: the FFNs use ReLU² with no gate matrix; every expert's output goes through its own RMSNorm; the router uses sigmoid scores plus a bias for load balancing and multiplies the weights by <span class="math">\(\sqrt{8}\)</span> after selection; and every layer uses sandwich norm plus a variance-preserving residual gate. This analysis is based on Ergo's Python source code (<code>modeling_ergo.py</code> and <code>configuration_ergo.py</code> in HF transformers) and the <code>config.json</code> in the HF model repository (Wolf et al., 2020; Amazon FMR, 2026), cross-checked against the tensor shapes in the safetensors weights. Amazon has not published a technical report for Ergo, so the structure and formulas in this post are read from the code and configuration, not taken from a paper.</p>
+</blockquote>
+<hr>
+<h2>0 Sources</h2>
+<p>Amazon released Ergo with only a model card (README) and <strong>no technical report or paper</strong>. The model card gives only a summary: "MoE, 256 experts with 8 selected plus 1 shared expert, 1.1T / 55B, 1M context". Everything more detailed in this post comes from the following sources:</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Link</th>
+<th>What it establishes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>config.json</code></td>
+<td><a href="https://huggingface.co/Amazon-FMR/Ergo/blob/main/config.json">Amazon-FMR/Ergo/config.json</a></td>
+<td>All dimensions and hyperparameters: number of layers, hidden size, number of heads, window length, number of experts, scaling factor, etc.</td>
+</tr>
+<tr>
+<td><code>configuration_ergo.py</code></td>
+<td><a href="https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo">transformers/models/ergo</a></td>
+<td>The official meaning of each field, plus rules not written in the config: which layers are Global (<code>layer_types</code>), which are Dense (<code>mlp_layer_types</code>), and that Global layers do not use RoPE</td>
+</tr>
+<tr>
+<td><code>modeling_ergo.py</code></td>
+<td>same as above</td>
+<td>The actual forward pass: fused QKV projection, QK-Norm, interleaved RoPE, ReLU², router, expert-output RMSNorm, sandwich norm, residual gate, and the precision of each module (fp32 / bf16)</td>
+</tr>
+<tr>
+<td><code>model.safetensors.index.json</code> and shard headers</td>
+<td><a href="https://huggingface.co/Amazon-FMR/Ergo/tree/main">Amazon-FMR/Ergo file list</a></td>
+<td>The name, shape and dtype of every tensor, used to cross-check the conclusions above (e.g. layer 0 has only <code>up/down</code>, layers 1–63 have 256 experts; how MXFP4 is packed)</td>
+</tr>
+<tr>
+<td><code>README.md</code> (model card)</td>
+<td><a href="https://huggingface.co/Amazon-FMR/Ergo">Amazon-FMR/Ergo</a></td>
+<td>Total parameters, active parameters, context length and download size of each precision variant, used to check the parameter count in Section 8</td>
+</tr>
+</tbody>
+</table>
+<p>Main conclusions of each section and where they come from in the source code:</p>
+<table>
+<thead>
+<tr>
+<th>Conclusion</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Layers 3, 7, …, 63 are Global; the rest are Sliding</td>
+<td><code>ErgoConfig.__post_init__</code>: <code>(layer_idx + 1) % global_attention_every_n_layers</code></td>
+</tr>
+<tr>
+<td>Global layers use no positional encoding (NoPE)</td>
+<td><code>ErgoConfig.convert_rope_params_to_dict</code>: <code>"full_attention": None</code>; docstring of <code>global_attention_every_n_layers</code></td>
+</tr>
+<tr>
+<td>Layer 0 is a Dense FFN; layers 1–63 are MoE</td>
+<td><code>ErgoConfig.__post_init__</code>: <code>mlp_layer_types</code>; <code>ErgoDecoderLayer.__init__</code></td>
+</tr>
+<tr>
+<td>Fused QKV projection + QK-Norm, with the norm applied before RoPE</td>
+<td><code>ErgoAttention.__init__</code> / <code>forward</code></td>
+</tr>
+<tr>
+<td>RoPE is the interleaved variant that pairs adjacent dimensions; angles are computed in float64</td>
+<td><code>rotate_half</code>, <code>ErgoRotaryEmbedding.forward</code></td>
+</tr>
+<tr>
+<td>The activation is ReLU² with no gate matrix</td>
+<td><code>ErgoMLP</code>, <code>ErgoSharedExpert</code>, <code>ErgoExperts</code>: <code>ACT2FN["relu2"]</code>, only <code>up_proj</code> / <code>down_proj</code></td>
+</tr>
+<tr>
+<td>Sigmoid scores, bias used only for expert selection, weights normalized then multiplied by <span class="math">\(\sqrt{8}\)</span></td>
+<td><code>ErgoTopkRouter.forward</code></td>
+</tr>
+<tr>
+<td>Each expert's output goes through its own RMSNorm</td>
+<td><code>ErgoExpertNorm</code>, <code>ErgoExperts.forward</code></td>
+</tr>
+<tr>
+<td>Sandwich norm + residual gate (<span class="math">\(g^2 + r^2 = 1\)</span>)</td>
+<td><code>ErgoDecoderLayer.forward</code>, <code>ErgoResidualGate.forward</code></td>
+</tr>
+<tr>
+<td>Norms, gates, router and embedding stay in fp32</td>
+<td><code>ErgoPreTrainedModel._keep_in_fp32_modules_strict</code></td>
+</tr>
+</tbody>
+</table>
+<p>Two kinds of content are not read directly from the code, and are marked as such in the text. First, several config fields (<code>moe_latent_size</code>, <code>source_tp_size</code>, etc.) are not used by the HF code; their meaning is inferred from their names. Second, the explanations of "why it is designed this way" (e.g. where <span class="math">\(\sqrt{8}\)</span> comes from, and how the residual gate preserves variance) are derived from the formulas in the code and are not official statements from Amazon.</p>
+<hr>
+<h2>Contents</h2>
+<ol>
+<li>Sources</li>
+<li>Overview</li>
+<li><code>config.json</code>, field by field</li>
+<li>Notation</li>
+<li>Attention: GQA + QK-Norm + RoPE/NoPE</li>
+<li>Layer layout: 3 Sliding followed by 1 Global, and the KV cache</li>
+<li>MoE: sigmoid router + 256 ReLU² experts + a shared expert</li>
+<li>Decoder layer: sandwich norm + residual gate</li>
+<li>Parameter count and MXFP4</li>
+<li>Comparison with DeepSeek-V3</li>
+<li>Summary</li>
+</ol>
+<hr>
+<h2>1 Overview</h2>
+<p>Ergo is still a decoder-only Transformer overall:</p>
+<div class="math">$$
+\text{Token} \rightarrow \text{Embedding} \rightarrow
+\underbrace{[\text{Attention} \rightarrow \text{Dense FFN}]}_{\text{layer 0}} \rightarrow
+\underbrace{[\text{Attention} \rightarrow \text{MoE}] \times 63}_{\text{layers 1–63}}
+\rightarrow \text{RMSNorm} \rightarrow \text{LM Head}
+$$</div>
+<p>There are 64 layers in total. Every layer has attention; they differ only in the FFN: layer 0 is a Dense FFN and layers 1–63 are MoE.</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Layers</td>
+<td>64 (layer 0 is a Dense FFN, layers 1–63 are MoE)</td>
+</tr>
+<tr>
+<td>Hidden size</td>
+<td>8192</td>
+</tr>
+<tr>
+<td>Attention</td>
+<td>GQA, 64 Q heads, 8 KV heads, head_dim = 128</td>
+</tr>
+<tr>
+<td>Attention types</td>
+<td>48 Sliding Window (512) layers + RoPE; 16 Global layers (3, 7, …, 63) + NoPE</td>
+</tr>
+<tr>
+<td>MoE</td>
+<td>top-8 of 256 routed experts, plus 1 shared expert</td>
+</tr>
+<tr>
+<td>Expert FFN</td>
+<td>up 8192→4096 → ReLU² → down 4096→8192, <strong>no gate matrix</strong></td>
+</tr>
+<tr>
+<td>Vocabulary</td>
+<td>262,144</td>
+</tr>
+<tr>
+<td>Context</td>
+<td>1,048,576 (1M)</td>
+</tr>
+<tr>
+<td>Total / active parameters</td>
+<td>1.106T / 54.8B (excluding the input embedding)</td>
+</tr>
+<tr>
+<td>Released precision</td>
+<td>MXFP4 (only the expert weights are quantized); MXFP8 and BF16 versions are also available</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>2 <code>config.json</code>, field by field</h2>
+<p>The tables below group the fields of <a href="https://huggingface.co/Amazon-FMR/Ergo/blob/main/config.json">config.json</a> by function. The "Meaning" column explains how each field is used in transformers' <code>ErgoConfig</code> / <code>modeling_ergo.py</code>. A few fields are not in <code>ErgoConfig</code>; they are metadata left over from Amazon's training framework and are marked separately.</p>
+<h3>2.1 Basic structure</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>architectures</code></td>
+<td><code>["ErgoForCausalLM"]</code></td>
+<td>Model class used for loading: a causal language model (decoder + LM head)</td>
+</tr>
+<tr>
+<td><code>model_type</code></td>
+<td><code>"ergo"</code></td>
+<td>transformers uses it to find <code>ErgoConfig</code> / <code>ErgoModel</code></td>
+</tr>
+<tr>
+<td><code>model_flavor</code></td>
+<td><code>"55b"</code></td>
+<td>Size name, corresponding to 55B active parameters (metadata, not used by HF)</td>
+</tr>
+<tr>
+<td><code>num_hidden_layers</code></td>
+<td>64</td>
+<td>Number of decoder layers</td>
+</tr>
+<tr>
+<td><code>hidden_size</code></td>
+<td>8192</td>
+<td>Width <span class="math">\(d\)</span> of the residual stream</td>
+</tr>
+<tr>
+<td><code>vocab_size</code></td>
+<td>262144</td>
+<td>Vocabulary size <span class="math">\(2^{18}\)</span>; the embedding and the LM head are both 262144 × 8192</td>
+</tr>
+<tr>
+<td><code>tie_word_embeddings</code></td>
+<td>false</td>
+<td>The input embedding and the output LM head <strong>do not share</strong> weights (the embedding is stored in fp32, the LM head in bf16)</td>
+</tr>
+<tr>
+<td><code>torch_dtype</code></td>
+<td><code>"bfloat16"</code></td>
+<td>Default compute precision. Norms, gates, router and embedding are forced to stay in fp32</td>
+</tr>
+<tr>
+<td><code>rms_norm_eps</code></td>
+<td>1e-12</td>
+<td><span class="math">\(\epsilon\)</span> for all RMSNorms. Norms are computed in fp32, so it can be very small</td>
+</tr>
+<tr>
+<td><code>bos_token_id</code> / <code>eos_token_id</code> / <code>pad_token_id</code></td>
+<td>2 / 1 / 0</td>
+<td><code>&lt;bos&gt;</code> / <code>&lt;ctrl100&gt;</code> / <code>&lt;pad&gt;</code>. In the chat template every turn ends with <code>&lt;ctrl100&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<h3>2.2 Attention</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>num_attention_heads</code></td>
+<td>64</td>
+<td>Number of Q heads <span class="math">\(n_h\)</span></td>
+</tr>
+<tr>
+<td><code>num_key_value_heads</code></td>
+<td>8</td>
+<td>Number of K/V heads <span class="math">\(n_{kv}\)</span>. GQA: every 8 Q heads share 1 KV group</td>
+</tr>
+<tr>
+<td><code>head_dim</code></td>
+<td>128</td>
+<td>Dimension <span class="math">\(d_h\)</span> of each head. <span class="math">\(n_h d_h = 8192 = d\)</span></td>
+</tr>
+<tr>
+<td><code>local_attention_window</code></td>
+<td>512</td>
+<td>Window length of the Sliding layers. Mapped to <code>sliding_window</code> in HF</td>
+</tr>
+<tr>
+<td><code>global_attention_every_n_layers</code></td>
+<td>4</td>
+<td>The 4th layer of every 4 is Global: <code>(i+1) % 4 == 0</code>, i.e. layers 3, 7, …, 63</td>
+</tr>
+<tr>
+<td><code>global_attention_scale</code></td>
+<td>null</td>
+<td>If set, Global layers multiply Q and K each by <span class="math">\(\sqrt{s}\)</span> (i.e. the logits by <span class="math">\(s\)</span>). The HF comment says this is for checkpoints that had their context extended after pre-training. It is null here, so there is no extra scaling</td>
+</tr>
+<tr>
+<td><code>rope_theta</code></td>
+<td>1e6</td>
+<td>RoPE base frequency. <strong>Used only in Sliding layers</strong>; Global layers use no positional encoding (NoPE)</td>
+</tr>
+<tr>
+<td><code>max_position_embeddings</code></td>
+<td>1048576</td>
+<td>Maximum context of 1M. <code>ErgoConfig</code> defaults to 524288; the released checkpoint sets 1M</td>
+</tr>
+</tbody>
+</table>
+<h3>2.3 FFN / MoE</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>num_dense_blocks</code></td>
+<td>1</td>
+<td>The first layer (layer 0) uses a Dense FFN instead of MoE</td>
+</tr>
+<tr>
+<td><code>first_dense_intermediate_size</code></td>
+<td>32768</td>
+<td>Intermediate size of the layer-0 Dense FFN: 8192 → 32768 → 8192</td>
+</tr>
+<tr>
+<td><code>num_experts</code></td>
+<td>256</td>
+<td>Number of routed experts in each MoE layer</td>
+</tr>
+<tr>
+<td><code>num_experts_per_tok</code></td>
+<td>8</td>
+<td>Number of experts activated per token (top-k)</td>
+</tr>
+<tr>
+<td><code>moe_intermediate_size</code></td>
+<td>4096</td>
+<td>Intermediate size of each routed expert</td>
+</tr>
+<tr>
+<td><code>intermediate_size</code></td>
+<td>4096</td>
+<td>Generic field; not in <code>ErgoConfig</code> and not used by HF. Same value as <code>moe_intermediate_size</code></td>
+</tr>
+<tr>
+<td><code>shared_intermediate_size</code></td>
+<td>8192</td>
+<td>Intermediate size of the shared expert, which every token goes through</td>
+</tr>
+<tr>
+<td><code>moe_routing_method</code></td>
+<td><code>"sigmoid_topk"</code></td>
+<td>The router applies sigmoid to the logits to get scores, then takes the top-k (not softmax)</td>
+</tr>
+<tr>
+<td><code>moe_load_balance_strategy</code></td>
+<td><code>"deepseek"</code></td>
+<td>DeepSeek-V3-style auxiliary-loss-free load balancing: each expert has a bias that is added <strong>only when selecting experts</strong> (called <code>router_bias</code> in the weights and <code>e_score_correction_bias</code> in HF)</td>
+</tr>
+<tr>
+<td><code>moe_routed_scaling_factor</code></td>
+<td>2.8284… = <span class="math">\(\sqrt{8}\)</span></td>
+<td>Factor applied to the weighted sum of the routed experts; see Section 6 for why</td>
+</tr>
+<tr>
+<td><code>moe_expert_output_rms_norm</code></td>
+<td>true</td>
+<td>Each expert's output goes through an RMSNorm, with separate norm weights per expert</td>
+</tr>
+<tr>
+<td><code>moe_latent_size</code></td>
+<td>0</td>
+<td>Training-framework field, not used by HF. Judging by the name, it is an option to project tokens into a low-dimensional latent before the experts; 0 means off (this is an inference)</td>
+</tr>
+</tbody>
+</table>
+<h3>2.4 Deployment</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>quantization_config.quant_method</code></td>
+<td><code>"mxfp4"</code></td>
+<td>The experts' up/down weights are stored in MXFP4: each uint8 packs 2 FP4 (E2M1) values, and every 32 elements share one uint8 E8M0 scale. Attention, the shared expert, the dense FFN and the LM head remain BF16</td>
+</tr>
+<tr>
+<td><code>source_tp_size</code></td>
+<td>1</td>
+<td>Tensor-parallel degree when converting from the training checkpoint; 1 means the weights are not split by TP (metadata)</td>
+</tr>
+</tbody>
+</table>
+<p>The weight shapes confirm these fields directly (layer 1 as an example):</p>
+<pre><code>attention.wqkv.weight            BF16 [10240, 8192]      # (64+8+8)×128 = 10240
+attention.wo.weight              BF16 [8192, 8192]
+attention.q_norm / k_norm        F32  [128]
+feed_forward.gate_kernel         BF16 [8192, 256]        # router
+feed_forward.router_bias         F32  [256]
+feed_forward.up_proj             U8   [256, 4096, 4096]  # 4096 × (8192/2): two FP4 values per byte
+feed_forward.up_proj_scale       U8   [256, 4096, 256]   # 8192/32 = 256 block scales
+feed_forward.down_proj           U8   [256, 8192, 2048]  # 8192 × (4096/2)
+feed_forward.expert_output_norm  F32  [256, 8192]        # one RMSNorm per expert
+feed_forward.shared_up_proj      BF16 [8192, 8192]
+feed_forward.shared_down_proj    BF16 [8192, 8192]
+post_attention_residual.scale    F32  [8192]             # w of the residual gate
+</code></pre>
+<p>The layer-0 FFN consists of <code>up [32768, 8192]</code> and <code>down [8192, 32768]</code>, only two matrices, so like all the experts it <strong>has no SwiGLU-style gate matrix</strong>.</p>
+<hr>
+<h2>3 Notation</h2>
+<div class="math">$$
+\begin{aligned}
+&amp; d = \text{hidden\_size} = 8192 \\
+&amp; n_h = \text{num\_attention\_heads} = 64, \qquad n_{kv} = \text{num\_key\_value\_heads} = 8, \qquad G = n_h / n_{kv} = 8 \\
+&amp; d_h = \text{head\_dim} = 128 \\
+&amp; w = \text{local\_attention\_window} = 512 \\
+&amp; E = \text{num\_experts} = 256, \qquad K = \text{num\_experts\_per\_tok} = 8 \\
+&amp; d_e = \text{moe\_intermediate\_size} = 4096, \qquad d_s = \text{shared\_intermediate\_size} = 8192
+\end{aligned}
+$$</div>
+<p><span class="math">\(\mathbf h_t \in \mathbb R^{d}\)</span> is the hidden state of token <span class="math">\(t\)</span> after <code>input_layernorm</code>, just before attention. <span class="math">\(i\)</span> indexes the Q heads, and <span class="math">\(g(i) = \lfloor i / G \rfloor\)</span> is the index of its KV head.</p>
+<hr>
+<h2>4 Attention: GQA + QK-Norm + RoPE/NoPE</h2>
+<p>The figure below expands the attention module; the bottom strip shows the data flow of the whole model. "公式 1–5" (Eq. 1–5) in the figure match the equation numbers in this section.</p>
+<p><img alt="attention" src="/figures/20261205_01_amazon_ergo_attention.svg"></p>
+<h3>4.1 Fused QKV projection (Eq. 1)</h3>
+<p>Ergo computes Q, K and V with a single matrix:</p>
+<div class="math">$$
+\mathbf{qkv}_t = \mathbf W^{QKV} \mathbf h_t, \qquad
+\mathbf W^{QKV} \in \mathbb R^{(n_h + 2 n_{kv}) d_h \times d} = \mathbb R^{10240 \times 8192}
+\tag{1}
+$$</div>
+<h3>4.2 Splitting into heads (Eq. 2)</h3>
+<div class="math">$$
+[\mathbf q_{t,1}; \dots; \mathbf q_{t,64}],\ [\mathbf k_{t,1}; \dots; \mathbf k_{t,8}],\ [\mathbf v_{t,1}; \dots; \mathbf v_{t,8}] = \operatorname{split}(\mathbf{qkv}_t,\ [8192, 1024, 1024])
+\tag{2}
+$$</div>
+<p>Each <span class="math">\(\mathbf q_{t,i}, \mathbf k_{t,j}, \mathbf v_{t,j} \in \mathbb R^{128}\)</span>.</p>
+<p>Unlike DeepSeek-V3's MLA, there is <strong>no low-rank compression</strong> here; K/V are plain GQA. Reducing the KV heads from 64 to 8 makes the KV cache 1/8 of MHA's.</p>
+<h3>4.3 QK-Norm (Eq. 3)</h3>
+<p><strong>Before</strong> RoPE is applied, Q and K each get a per-head RMSNorm. The weight has length 128 and is shared across heads:</p>
+<div class="math">$$
+\hat{\mathbf q}_{t,i} = \operatorname{RMSNorm}_{q}(\mathbf q_{t,i}), \qquad
+\hat{\mathbf k}_{t,j} = \operatorname{RMSNorm}_{k}(\mathbf k_{t,j})
+\tag{3}
+$$</div>
+<p>QK-Norm bounds the size of <span class="math">\(\mathbf q^\top \mathbf k\)</span> and prevents attention logits from blowing up during training. It is now common in large models (Gemma 3, Qwen3, and others use it). V is not normalized.</p>
+<h3>4.4 RoPE only in Sliding layers (Eq. 4)</h3>
+<div class="math">$$
+\tilde{\mathbf q}_{t,i} =
+\begin{cases}
+\operatorname{RoPE}_t(\hat{\mathbf q}_{t,i}) &amp; \text{sliding layer} \\
+\hat{\mathbf q}_{t,i} &amp; \text{global layer (NoPE)}
+\end{cases}
+\qquad
+\tilde{\mathbf k}_{t,j} \text{ likewise}
+\tag{4}
+$$</div>
+<p>Two implementation details:</p>
+<ul>
+<li><strong>Interleaved rotation</strong>: <code>rotate_half</code> takes <code>x[..., ::2]</code> and <code>x[..., 1::2]</code>, so adjacent dimensions <span class="math">\((x_0,x_1), (x_2,x_3), \dots\)</span> form the rotation pairs (the GPT-J / original RoFormer layout), rather than Llama's pairing of the first half with the second half. The frequencies are <span class="math">\(\theta_k = 10^{6 \cdot (-2k/128)}\)</span>.</li>
+<li><strong>Angles computed in float64</strong>: when <span class="math">\(t \sim 10^6\)</span>, float32 does not have enough precision for <span class="math">\(t \theta_k\)</span> and the phase goes wrong, so the code computes cos/sin in float64 first and then casts back to the compute precision.</li>
+</ul>
+<p>Global layers use <strong>no positional encoding at all</strong>. Their position information comes from two places: the local position information that earlier Sliding layers have already written into the hidden state through RoPE, and the causal mask itself. Llama 4's iRoPE (Meta AI, 2025) follows a similar idea: 1 of every 4 layers is a global attention layer without RoPE. The benefit is that Global layers never have to extrapolate to positions beyond the training length, which suits a 1M context.</p>
+<h3>4.5 Attention computation (Eq. 5)</h3>
+<p>Q head <span class="math">\(i\)</span> attends only with its own KV head <span class="math">\(g(i)\)</span>:</p>
+<div class="math">$$
+\mathbf o_{t,i} = \sum_{j \in \mathcal M(t)} \operatorname{Softmax}_j \left( \frac{\tilde{\mathbf q}_{t,i}^\top \tilde{\mathbf k}_{j,g(i)}}{\sqrt{d_h}} \right) \mathbf v_{j,g(i)},
+\qquad
+\mathcal M(t) =
+\begin{cases}
+\{ j : t - w &lt; j \le t \} &amp; \text{sliding layer, } w = 512 \\
+\{ j : j \le t \} &amp; \text{global layer}
+\end{cases}
+\tag{5}
+$$</div>
+<div class="math">$$
+\mathbf u_t = \mathbf W^{O} [\mathbf o_{t,1}; \dots; \mathbf o_{t,64}], \qquad \mathbf W^O \in \mathbb R^{8192 \times 8192}
+$$</div>
+<p>In the implementation this is <code>repeat_kv</code>: each of the 8 KV heads is copied 8 times to make 64 heads, and then standard SDPA / FlashAttention runs. The scaling factor is fixed at <span class="math">\(1/\sqrt{128}\)</span>. If <code>global_attention_scale</code> were set, Global layers would multiply by an extra factor; this checkpoint does not set it.</p>
+<p>The KV cache stores <span class="math">\(\tilde{\mathbf k}\)</span> (already normalized and rotated) and <span class="math">\(\mathbf v\)</span>.</p>
+<hr>
+<h2>5 Layer layout: 3 Sliding followed by 1 Global, and the KV cache</h2>
+<p><img alt="layers" src="/figures/20261205_03_amazon_ergo_layers_kvcache.svg"></p>
+<p><code>layer_types</code> is generated by:</p>
+<pre><code class="language-python">&quot;sliding_attention&quot; if (layer_idx + 1) % 4 else &quot;full_attention&quot;
+</code></pre>
+<p>So the 64 layers form 16 groups of <code>S S S G</code>: 48 Sliding layers and 16 Global layers. The first Global layer is layer 3, and the last layer (layer 63) is also Global.</p>
+<h3>5.1 KV cache size</h3>
+<p>KV per layer per token (BF16):</p>
+<div class="math">$$
+2 \times n_{kv} \times d_h \times 2\ \text{bytes} = 2 \times 8 \times 128 \times 2 = 4\ \text{KiB}
+$$</div>
+<ul>
+<li><strong>Sliding layers</strong>: keep at most the most recent 512 tokens. 48 layers × 512 × 4 KiB = <strong>96 MiB</strong>, independent of context length.</li>
+<li><strong>Global layers</strong>: keep all tokens. 16 layers × 4 KiB = <strong>64 KiB / token</strong>.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Context length</th>
+<th>Ergo (16 G + 48 S)</th>
+<th>All 64 layers Global (GQA-8)</th>
+<th>All 64 layers Global (MHA)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8K</td>
+<td>0.59 GiB</td>
+<td>2 GiB</td>
+<td>16 GiB</td>
+</tr>
+<tr>
+<td>128K</td>
+<td>8.1 GiB</td>
+<td>32 GiB</td>
+<td>256 GiB</td>
+</tr>
+<tr>
+<td>1M</td>
+<td><strong>64.1 GiB</strong></td>
+<td>256 GiB</td>
+<td>2048 GiB</td>
+</tr>
+</tbody>
+</table>
+<p>Once the context is long enough, the KV cache is almost entirely the Global layers, about 1/4 of "all Global". Combined with the 1/8 from GQA, the total is about <strong>1/32</strong> of MHA. This is one of the keys to Ergo supporting a 1M context at inference time.</p>
+<p>The same applies to compute: in Sliding layers each query takes inner products with only 512 keys, so the <span class="math">\(O(N^2)\)</span> part of attention appears only in the 16 Global layers.</p>
+<hr>
+<h2>6 MoE: sigmoid router + 256 ReLU² experts + a shared expert</h2>
+<p><img alt="moe" src="/figures/20261205_02_amazon_ergo_moe.svg"></p>
+<p>Denote the MoE input (after <code>pre_feedforward_layernorm</code>) by <span class="math">\(\mathbf x_t \in \mathbb R^{8192}\)</span>.</p>
+<h3>6.1 Router (Eq. 6–8)</h3>
+<p>The router is an fp32 linear layer <span class="math">\(\mathbf W^g \in \mathbb R^{256 \times 8192}\)</span> (weight <code>gate_kernel</code>), and the logits are also accumulated in fp32:</p>
+<div class="math">$$
+s_{t,e} = \sigma\!\left( \mathbf W^g_e \mathbf x_t \right), \qquad e = 1, \dots, 256
+\tag{6}
+$$</div>
+<div class="math">$$
+\mathcal T_t = \operatorname{TopK}_8 \left( \{ s_{t,e} + b_e \}_{e=1}^{256} \right)
+\tag{7}
+$$</div>
+<div class="math">$$
+w_{t,e} = \frac{s_{t,e}}{\sum_{e' \in \mathcal T_t} s_{t,e'}} \cdot \sqrt{8}, \qquad e \in \mathcal T_t
+\tag{8}
+$$</div>
+<ul>
+<li><strong>Sigmoid instead of softmax</strong>: each expert's score is independent, so the 256 experts do not compete in a shared normalization. Same as DeepSeek-V3 (DeepSeek-AI, 2024).</li>
+<li><strong>The bias <span class="math">\(b_e\)</span> is used only for selection</strong> (Eq. 7). The weights (Eq. 8) use the raw <span class="math">\(s_{t,e}\)</span>. During training, <span class="math">\(b_e\)</span> is decreased for overloaded experts and increased for idle ones, which balances the load without an auxiliary loss. This is what <code>moe_load_balance_strategy = "deepseek"</code> means.</li>
+<li><strong>Where <span class="math">\(\sqrt{8}\)</span> comes from (derived from the formulas in the code, not an official explanation)</strong>: every expert's output has gone through RMSNorm, so its RMS is <span class="math">\(\approx 1\)</span>. The normalized weights <span class="math">\(w\)</span> sum to 1. If the 8 expert outputs are roughly uncorrelated and the weights are similar, then the RMS of <span class="math">\(\sum_e (w_e/\sqrt{8})\, \mathbf y_e\)</span> is about <span class="math">\(\sqrt{8 \cdot (1/8)^2} = 1/\sqrt{8}\)</span>. Multiplying by <span class="math">\(\sqrt{8}\)</span> brings the RMS of the routed part back to <span class="math">\(\approx 1\)</span>, the same scale as the shared expert (also RMS <span class="math">\(\approx 1\)</span>). The default in <code>ErgoConfig</code> is written as <code>8**0.5</code>, consistent with this derivation.</li>
+</ul>
+<h3>6.2 Experts (Eq. 9)</h3>
+<p>Each routed expert is a <strong>two-layer MLP with no gate</strong>, with ReLU² activation:</p>
+<div class="math">$$
+E_e(\mathbf x) = \mathbf W^{down}_e \, \operatorname{ReLU}(\mathbf W^{up}_e \mathbf x)^2,
+\qquad \mathbf W^{up}_e \in \mathbb R^{4096 \times 8192},\ \mathbf W^{down}_e \in \mathbb R^{8192 \times 4096}
+$$</div>
+<div class="math">$$
+\mathbf y^{\text{routed}}_t = \sum_{e \in \mathcal T_t} w_{t,e} \cdot \operatorname{RMSNorm}_e\big(E_e(\mathbf x_t)\big)
+\tag{9}
+$$</div>
+<ul>
+<li><strong>ReLU² with no gate</strong>: SwiGLU needs 3 matrices per expert (gate/up/down); ReLU² needs only 2. At the same intermediate size that is 1/3 fewer parameters. ReLU² comes from Primer (So et al., 2021) and is also used in NVIDIA's Nemotron family; its activations are sparse, which helps both quantization and inference.</li>
+<li><strong>Each expert has its own RMSNorm</strong> (weight <code>[256, 8192]</code>): it aligns the scale of the experts' outputs, so the router weights <span class="math">\(w\)</span> only set the mixing proportions and do not have to handle scale. The <span class="math">\(\sqrt{8}\)</span> derivation above also relies on this.</li>
+</ul>
+<h3>6.3 Shared expert (Eq. 10)</h3>
+<div class="math">$$
+\mathbf y^{\text{shared}}_t = \operatorname{RMSNorm}_s \big( \mathbf W^{down}_s \, \operatorname{ReLU}(\mathbf W^{up}_s \mathbf x_t)^2 \big),
+\qquad \mathbf W^{up}_s \in \mathbb R^{8192 \times 8192}
+$$</div>
+<div class="math">$$
+\mathbf y_t = \mathbf y^{\text{routed}}_t + \mathbf y^{\text{shared}}_t
+\tag{10}
+$$</div>
+<p>The shared expert has an intermediate size of 8192, equivalent to 2 routed experts. Every token goes through it, with a fixed weight of 1.</p>
+<p><strong>Layer 0 is not MoE</strong> but a large Dense FFN: <span class="math">\(8192 \rightarrow 32768 \rightarrow 8192\)</span>, also ReLU² with no gate. Using dense FFNs in the first layers is common practice in models such as DeepSeek-V3 (first 3 layers) and Kimi K2: the lowest-level representations are still "shallow", routing there is unstable, and a dense layer is easier to train.</p>
+<h3>6.4 How much is computed per token</h3>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Parameters per MoE layer</th>
+<th>Active parameters per token</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>256 routed experts</td>
+<td>256 × 2 × 8192 × 4096 = 17.2B</td>
+<td>8 × 67.1M = 537M</td>
+</tr>
+<tr>
+<td>Shared expert</td>
+<td>134M</td>
+<td>134M</td>
+</tr>
+<tr>
+<td>Router</td>
+<td>2.1M</td>
+<td>2.1M</td>
+</tr>
+</tbody>
+</table>
+<p>Only 8/256 = 3.1% of the experts are active, which is the main reason a 1.1T model activates only 55B.</p>
+<hr>
+<h2>7 Decoder layer: sandwich norm + residual gate</h2>
+<p><img alt="block" src="/figures/20261205_04_amazon_ergo_decoder_block.svg"></p>
+<p>This structure applies to all 64 layers; the layers differ only in the FFN: layer 0 is a Dense FFN and layers 1–63 are MoE. Each layer has <strong>4 RMSNorms and 2 residual gates</strong>:</p>
+<div class="math">$$
+\begin{aligned}
+\mathbf a &amp;= \operatorname{Norm}_{\text{post-attn}}\Big( \operatorname{Attn}\big( \operatorname{Norm}_{\text{in}}(\mathbf x^{(l)}) \big) \Big) \\
+\mathbf x' &amp;= \sigma(\mathbf w_a) \odot \mathbf a + \sqrt{1 - \sigma(\mathbf w_a)^2} \odot \mathbf x^{(l)} \\
+\mathbf f &amp;= \operatorname{Norm}_{\text{post-ffn}}\Big( \operatorname{FFN}\big( \operatorname{Norm}_{\text{pre-ffn}}(\mathbf x') \big) \Big) \\
+\mathbf x^{(l+1)} &amp;= \sigma(\mathbf w_f) \odot \mathbf f + \sqrt{1 - \sigma(\mathbf w_f)^2} \odot \mathbf x'
+\end{aligned}
+$$</div>
+<p>Here <span class="math">\(\mathbf x^{(l)}\)</span> is the input to layer <span class="math">\(l\)</span>, i.e. the output of layer <span class="math">\(l-1\)</span> (<span class="math">\(\mathbf x^{(0)}\)</span> is the embedding output), and the whole residual stream is kept in fp32. <span class="math">\(\mathbf w_a, \mathbf w_f \in \mathbb R^{8192}\)</span> are learnable parameters, one per hidden dimension, initialized to 0.</p>
+<p><strong>Sandwich norm</strong>: the input and the output of each branch each get an RMSNorm (as in Gemma 2/3; Gemma Team, 2024; 2025). Because the branch output is normalized to RMS <span class="math">\(\approx 1\)</span>, no single layer with a large output can "wash out" the residual stream.</p>
+<p><strong>The residual gate</strong> is the most unusual part of Ergo. The code reads</p>
+<pre><code class="language-python">branch_gate   = sigmoid(w)
+residual_gate = sqrt(1 + branch_gate) * exp(-0.5 * softplus(w))
+</code></pre>
+<p>Since <span class="math">\(e^{-\frac12 \operatorname{softplus}(w)} = (1+e^w)^{-1/2} = \sqrt{1 - \sigma(w)}\)</span>,</p>
+<div class="math">$$
+r = \sqrt{1+\sigma(w)} \cdot \sqrt{1-\sigma(w)} = \sqrt{1 - \sigma(w)^2}, \qquad g^2 + r^2 = 1
+$$</div>
+<p>In other words, <strong>the squares of the branch coefficient and the residual coefficient always sum to 1</strong>. If the branch output and the residual are roughly uncorrelated and both have RMS <span class="math">\(\approx 1\)</span>, the mixed result still has RMS <span class="math">\(\approx 1\)</span>. From the formula, this is a <strong>variance-preserving residual connection</strong> (this is our derivation; Amazon has not stated it): with an ordinary <span class="math">\(\mathbf x + f(\mathbf x)\)</span> the variance grows with every layer, so after 64 layers the scale of the residual stream keeps increasing, whereas here the scale stays stable.</p>
+<ul>
+<li>At initialization <span class="math">\(w=0\)</span>: <span class="math">\(g = 0.5\)</span> and <span class="math">\(r = \sqrt{0.75} \approx 0.866\)</span>, so the residual dominates.</li>
+<li>As <span class="math">\(w \to -\infty\)</span>, <span class="math">\(g \to 0\)</span> and the layer is almost skipped; as <span class="math">\(w \to +\infty\)</span>, the layer's output almost replaces the residual.</li>
+<li>Each dimension has its own <span class="math">\(w\)</span>, so the model can decide per channel how much old information to keep and how much new information to write.</li>
+</ul>
+<p>On precision: the residual stream, embedding, all norms, gate parameters and the router stay in fp32; only the matmuls inside the attention and FFN branches use BF16 (the expert weights are MXFP4).</p>
+<hr>
+<h2>8 Parameter count and MXFP4</h2>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Parameters</th>
+<th>Active per token</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Attention (64 layers × 151M)</td>
+<td>9.66B</td>
+<td>9.66B</td>
+</tr>
+<tr>
+<td>Routed experts (63 layers × 17.2B)</td>
+<td>1082.3B</td>
+<td>33.8B</td>
+</tr>
+<tr>
+<td>Shared experts (63 layers × 134M)</td>
+<td>8.46B</td>
+<td>8.46B</td>
+</tr>
+<tr>
+<td>Dense FFN (layer 0)</td>
+<td>0.54B</td>
+<td>0.54B</td>
+</tr>
+<tr>
+<td>Router + norms + gates</td>
+<td>~0.3B</td>
+<td>~0.3B</td>
+</tr>
+<tr>
+<td>Input embedding</td>
+<td>2.15B</td>
+<td>(lookup)</td>
+</tr>
+<tr>
+<td>LM head</td>
+<td>2.15B</td>
+<td>2.15B</td>
+</tr>
+<tr>
+<td><strong>Total</strong></td>
+<td><strong>1.106T</strong></td>
+<td><strong>54.8B</strong> (excluding the input embedding)</td>
+</tr>
+</tbody>
+</table>
+<p>This matches the README's "1.1T total / 55B active". <strong>98% of the parameters are in the routed experts</strong>, so quantizing only the experts is enough to shrink the model (for the MX formats see Open Compute Project, 2023):</p>
+<div class="math">$$
+1082.3\text{B} \times \frac{4.25\ \text{bit}}{8} + 21\text{B} \times 2\ \text{B} + 2.15\text{B} \times 4\ \text{B} \approx 626\ \text{GB}
+$$</div>
+<p>Here 4.25 bit = a 4-bit E2M1 value plus the 8-bit E8M0 scale amortized over 32 elements. The result matches the 626 GB download size of the MXFP4 version on the HF page (the BF16 version is 2.22 TB).</p>
+<hr>
+<h2>9 Comparison with DeepSeek-V3</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>DeepSeek-V3</th>
+<th>Amazon Ergo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Total / active parameters</td>
+<td>671B / 37B</td>
+<td>1.1T / 55B</td>
+</tr>
+<tr>
+<td>Layers / hidden</td>
+<td>61 / 7168</td>
+<td>64 / 8192</td>
+</tr>
+<tr>
+<td>Attention</td>
+<td>MLA (low-rank compressed KV, <span class="math">\(d_c = 512\)</span>)</td>
+<td>GQA-8 + 3:1 Sliding(512)/Global</td>
+</tr>
+<tr>
+<td>Positional encoding</td>
+<td>Decoupled RoPE (64 dims)</td>
+<td>RoPE in Sliding layers, NoPE in Global layers</td>
+</tr>
+<tr>
+<td>QK-Norm</td>
+<td>No (norms on <span class="math">\(c^Q\)</span>, <span class="math">\(c^{KV}\)</span>)</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Dense layers</td>
+<td>First 3</td>
+<td>First 1</td>
+</tr>
+<tr>
+<td>Experts</td>
+<td>top-8 of 256, SwiGLU, intermediate size 2048</td>
+<td>top-8 of 256, ReLU² (no gate), intermediate size 4096</td>
+</tr>
+<tr>
+<td>Shared experts</td>
+<td>1</td>
+<td>1 (intermediate size 8192), output RMSNorm</td>
+</tr>
+<tr>
+<td>Router</td>
+<td>sigmoid + bias load balancing, <span class="math">\(\times 2.5\)</span></td>
+<td>sigmoid + bias load balancing, <span class="math">\(\times \sqrt{8}\)</span>, expert-output RMSNorm</td>
+</tr>
+<tr>
+<td>Residual</td>
+<td>Pre-Norm, <span class="math">\(\mathbf x + f(\mathbf x)\)</span></td>
+<td>Sandwich norm + variance-preserving residual gate</td>
+</tr>
+<tr>
+<td>Context</td>
+<td>128K</td>
+<td>1M</td>
+</tr>
+</tbody>
+</table>
+<p>The two models reduce the KV cache in different ways. MLA compresses the KV dimension <strong>within each layer</strong>; Ergo makes the trade-off <strong>across layers</strong>: most layers see only a local window, and only 1/4 of the layers keep the full history. Ergo's approach is friendlier to inference engines: GQA and sliding window are standard operators that vLLM / SGLang / FlashAttention have long supported, with no need for custom kernels to do matrix absorption as in MLA.</p>
+<hr>
+<h2>10 Summary</h2>
+<p>Ergo's architecture comes down to a few points:</p>
+<ol>
+<li><strong>Attention that saves KV cache</strong>: GQA (64/8) times a 3:1 Sliding(512)/Global mix gives a KV cache of about 64 GiB at 1M context, 1/32 of MHA. Global layers use NoPE, which avoids RoPE's extrapolation problem at very long contexts.</li>
+<li><strong>Highly sparse MoE</strong>: top-8 of 256 plus 1 shared expert; 98% of the parameters are in the experts and 3% of them are active. Dropping the gate matrix with ReLU² saves 1/3 of each expert's parameters, which allows an intermediate size of 4096.</li>
+<li><strong>Scale control everywhere</strong>: QK-Norm, expert-output RMSNorm, the <span class="math">\(\sqrt{8}\)</span> scaling, sandwich norm, the <span class="math">\(g^2+r^2=1\)</span> residual gate, plus an fp32 residual stream and fp32 norms. From the code, all of these serve the same purpose: keeping numerical scales stable when training a 64-layer, 1.1T-parameter model and running it at low precision.</li>
+<li><strong>Designed for deployment</strong>: only the expert weights are quantized to MXFP4, giving a 626 GB model that fits on a single 8×B200/GB200 node. Every operator is a standard implementation already available in inference frameworks.</li>
+</ol>
+<hr>
+<h2>References</h2>
+<p>Amazon FMR. Ergo. Hugging Face model card, 2026. URL <a href="https://huggingface.co/Amazon-FMR/Ergo">https://huggingface.co/Amazon-FMR/Ergo</a>.</p>
+<p>DeepSeek-AI. DeepSeek-V3 technical report. <em>arXiv preprint arXiv:2412.19437</em>, 2024.</p>
+<p>Gemma Team. Gemma 2: Improving open language models at a practical size. <em>arXiv preprint arXiv:2408.00118</em>, 2024.</p>
+<p>Gemma Team. Gemma 3 technical report. <em>arXiv preprint arXiv:2503.19786</em>, 2025.</p>
+<p>Meta AI. The Llama 4 herd: The beginning of a new era of natively multimodal AI innovation. Blog post, 2025. URL <a href="https://ai.meta.com/blog/llama-4-multimodal-intelligence/">https://ai.meta.com/blog/llama-4-multimodal-intelligence/</a>.</p>
+<p>Open Compute Project. OCP Microscaling Formats (MX) specification, version 1.0. Technical specification, 2023. URL <a href="https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf">https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf</a>.</p>
+<p>David R. So, Wojciech Mańke, Hanxiao Liu, Zihang Dai, Noam Shazeer, and Quoc V. Le. Primer: Searching for efficient transformers for language modeling. In <em>Advances in Neural Information Processing Systems (NeurIPS)</em>, 2021.</p>
+<p>Thomas Wolf, Lysandre Debut, Victor Sanh, Julien Chaumond, Clement Delangue, Anthony Moi, Pierric Cistac, Tim Rault, Rémi Louf, Morgan Funtowicz, Joe Davison, Sam Shleifer, Patrick von Platen, Clara Ma, Yacine Jernite, Julien Plu, Canwen Xu, Teven Le Scao, Sylvain Gugger, Mariama Drame, Quentin Lhoest, and Alexander M. Rush. Transformers: State-of-the-art natural language processing. In <em>Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing: System Demonstrations</em>, pp. 38–45, 2020. Ergo implementation: <code>modeling_ergo.py</code> / <code>configuration_ergo.py</code>, URL <a href="https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo">https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo</a>.</p>
+<p>Related post on this site: <a href="https://songhuiming.github.io/pages/2025/03/20/deepseek-v3-multi-head-latent-attention-mla/">DeepSeek V3 Multi-head Latent Attention (MLA)</a></p>
+<hr>
+<p><a id="chinese-version"></a></p>
+<h1>Chinese Version 中文版</h1>
+<p><img alt="overview" src="/figures/20261205_00_amazon_ergo_attention.svg"></p>
+<blockquote>
+<p>摘要. Amazon Ergo 是 Amazon FMR 在 2026-12-01 发布的开源权重模型，面向软件工程和 agent 任务：1.1T 总参数、55B 激活参数、1M 上下文。它没有沿用 DeepSeek-V3 的 MLA，而是用了一套更“朴素”的组合：GQA（64 Q 头 / 8 KV 头）+ 3:1 的 Sliding-Window(512) / Global 混合注意力（Global 层不用位置编码）+ 256 选 8 的 MoE 和 1 个共享专家。另外还有几个不太常见的细节：FFN 用 ReLU² 且没有 gate 矩阵；每个专家的输出都过一个 RMSNorm；router 用 sigmoid 加 bias 做负载均衡，选完后乘 <span class="math">\(\sqrt{8}\)</span>；每一层都是 sandwich norm 加一个保方差的 residual gate。本文的分析基于 Ergo 的 Python 源码（HF transformers 中的 <code>modeling_ergo.py</code> 和 <code>configuration_ergo.py</code>）和 HF 模型仓库中的 <code>config.json</code>（Wolf et al., 2020; Amazon FMR, 2026），并用 safetensors 权重的 tensor shape 做了交叉验证。Amazon 目前没有发布 Ergo 的技术报告，所以文中的结构和公式都是从代码和配置里读出来的，不是来自论文。</p>
+</blockquote>
+<hr>
+<h2>0 分析依据</h2>
+<p>Amazon 发布 Ergo 时只给了模型卡（README），<strong>没有技术报告或论文</strong>。模型卡只写了“MoE、256 个专家选 8 个加 1 个共享专家、1.1T / 55B、1M 上下文”这些概要信息。本文更细的结构，都来自下面这几份资料：</p>
+<table>
+<thead>
+<tr>
+<th>资料</th>
+<th>链接</th>
+<th>用来确定什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>config.json</code></td>
+<td><a href="https://huggingface.co/Amazon-FMR/Ergo/blob/main/config.json">Amazon-FMR/Ergo/config.json</a></td>
+<td>所有维度和超参数：层数、hidden size、头数、窗口长度、专家数、scaling factor 等</td>
+</tr>
+<tr>
+<td><code>configuration_ergo.py</code></td>
+<td><a href="https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo">transformers/models/ergo</a></td>
+<td>字段的官方含义，以及 config 里没有直接写出的规则：哪些层是 Global（<code>layer_types</code>）、哪些层是 Dense（<code>mlp_layer_types</code>）、Global 层不用 RoPE</td>
+</tr>
+<tr>
+<td><code>modeling_ergo.py</code></td>
+<td>同上</td>
+<td>实际的前向计算：QKV 融合投影、QK-Norm、interleaved RoPE、ReLU²、router、专家输出 RMSNorm、sandwich norm、residual gate、各模块的精度（fp32 / bf16）</td>
+</tr>
+<tr>
+<td><code>model.safetensors.index.json</code> 和各分片的 header</td>
+<td><a href="https://huggingface.co/Amazon-FMR/Ergo/tree/main">Amazon-FMR/Ergo 文件列表</a></td>
+<td>每个 tensor 的名字、shape 和 dtype，用来交叉验证上面的结论（例如层 0 只有 <code>up/down</code>，层 1–63 有 256 个专家；MXFP4 的打包方式）</td>
+</tr>
+<tr>
+<td><code>README.md</code>（模型卡）</td>
+<td><a href="https://huggingface.co/Amazon-FMR/Ergo">Amazon-FMR/Ergo</a></td>
+<td>总参数、激活参数、上下文长度、各精度版本的下载大小，用来核对第 8 节的参数核算</td>
+</tr>
+</tbody>
+</table>
+<p>各节的主要结论和对应的源码位置：</p>
+<table>
+<thead>
+<tr>
+<th>结论</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>层 3, 7, …, 63 是 Global，其余是 Sliding</td>
+<td><code>ErgoConfig.__post_init__</code>：<code>(layer_idx + 1) % global_attention_every_n_layers</code></td>
+</tr>
+<tr>
+<td>Global 层不加位置编码（NoPE）</td>
+<td><code>ErgoConfig.convert_rope_params_to_dict</code>：<code>"full_attention": None</code>；<code>global_attention_every_n_layers</code> 的 docstring</td>
+</tr>
+<tr>
+<td>层 0 是 Dense FFN，层 1–63 是 MoE</td>
+<td><code>ErgoConfig.__post_init__</code>：<code>mlp_layer_types</code>；<code>ErgoDecoderLayer.__init__</code></td>
+</tr>
+<tr>
+<td>QKV 融合投影 + QK-Norm，norm 在 RoPE 之前</td>
+<td><code>ErgoAttention.__init__</code> / <code>forward</code></td>
+</tr>
+<tr>
+<td>RoPE 是相邻两维配对的 interleaved 写法，角度用 float64 算</td>
+<td><code>rotate_half</code>、<code>ErgoRotaryEmbedding.forward</code></td>
+</tr>
+<tr>
+<td>激活函数是 ReLU²，没有 gate 矩阵</td>
+<td><code>ErgoMLP</code>、<code>ErgoSharedExpert</code>、<code>ErgoExperts</code>：<code>ACT2FN["relu2"]</code>，只有 <code>up_proj</code> / <code>down_proj</code></td>
+</tr>
+<tr>
+<td>sigmoid 打分、bias 只用于选专家、权重归一化后乘 <span class="math">\(\sqrt{8}\)</span></td>
+<td><code>ErgoTopkRouter.forward</code></td>
+</tr>
+<tr>
+<td>每个专家的输出过各自的 RMSNorm</td>
+<td><code>ErgoExpertNorm</code>、<code>ErgoExperts.forward</code></td>
+</tr>
+<tr>
+<td>Sandwich norm + residual gate（<span class="math">\(g^2 + r^2 = 1\)</span>）</td>
+<td><code>ErgoDecoderLayer.forward</code>、<code>ErgoResidualGate.forward</code></td>
+</tr>
+<tr>
+<td>norm、gate、router、embedding 保持 fp32</td>
+<td><code>ErgoPreTrainedModel._keep_in_fp32_modules_strict</code></td>
+</tr>
+</tbody>
+</table>
+<p>有两类内容不是直接从代码里读出来的，文中会明确标注：一是 config 中有几个字段（<code>moe_latent_size</code>、<code>source_tp_size</code> 等）没有被 HF 代码使用，它们的含义是根据名字推断的；二是“为什么这样设计”的解释（例如 <span class="math">\(\sqrt{8}\)</span> 的来历、residual gate 保方差的作用），是根据代码里的公式推导出来的，不是 Amazon 官方的说法。</p>
+<hr>
+<h2>目录</h2>
+<ol>
+<li>分析依据</li>
+<li>总览</li>
+<li><code>config.json</code> 逐项解释</li>
+<li>记号</li>
+<li>Attention：GQA + QK-Norm + RoPE/NoPE</li>
+<li>层排布：3 个 Sliding 接 1 个 Global，以及 KV Cache</li>
+<li>MoE：Sigmoid Router + 256 个 ReLU² 专家 + 共享专家</li>
+<li>Decoder Layer：Sandwich Norm + Residual Gate</li>
+<li>参数量与 MXFP4</li>
+<li>与 DeepSeek-V3 的对比</li>
+<li>小结</li>
+</ol>
+<hr>
+<h2>1 总览</h2>
+<p>Ergo 的整体结构仍然是 decoder-only Transformer：</p>
+<div class="math">$$
+\text{Token} \rightarrow \text{Embedding} \rightarrow
+\underbrace{[\text{Attention} \rightarrow \text{Dense FFN}]}_{\text{层 0}} \rightarrow
+\underbrace{[\text{Attention} \rightarrow \text{MoE}] \times 63}_{\text{层 1–63}}
+\rightarrow \text{RMSNorm} \rightarrow \text{LM Head}
+$$</div>
+<p>一共 64 层，每一层都有 Attention，区别只在 FFN 部分：层 0 是 Dense FFN，层 1–63 是 MoE。</p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>层数</td>
+<td>64（层 0 是 Dense FFN，层 1–63 是 MoE）</td>
+</tr>
+<tr>
+<td>hidden size</td>
+<td>8192</td>
+</tr>
+<tr>
+<td>Attention</td>
+<td>GQA，64 个 Q 头，8 个 KV 头，head_dim = 128</td>
+</tr>
+<tr>
+<td>注意力类型</td>
+<td>48 层 Sliding Window（512）+ RoPE；16 层 Global（层 3, 7, …, 63）+ NoPE</td>
+</tr>
+<tr>
+<td>MoE</td>
+<td>256 个 routed expert 选 top-8，另有 1 个 shared expert</td>
+</tr>
+<tr>
+<td>专家 FFN</td>
+<td>up 8192→4096 → ReLU² → down 4096→8192，<strong>没有 gate 矩阵</strong></td>
+</tr>
+<tr>
+<td>词表</td>
+<td>262,144</td>
+</tr>
+<tr>
+<td>上下文</td>
+<td>1,048,576（1M）</td>
+</tr>
+<tr>
+<td>总参数 / 激活参数</td>
+<td>1.106T / 54.8B（不含输入 embedding）</td>
+</tr>
+<tr>
+<td>发布精度</td>
+<td>MXFP4（只量化专家权重），另有 MXFP8 和 BF16 版本</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>2 <code>config.json</code> 逐项解释</h2>
+<p>下表把 <a href="https://huggingface.co/Amazon-FMR/Ergo/blob/main/config.json">config.json</a> 的参数按功能分组。“HF 实现”一列说明这个字段在 transformers 的 <code>ErgoConfig</code> / <code>modeling_ergo.py</code> 里是怎么用的。有几个字段不在 <code>ErgoConfig</code> 里，属于 Amazon 训练框架留下的元信息，会单独标出来。</p>
+<h3>2.1 基本结构</h3>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>architectures</code></td>
+<td><code>["ErgoForCausalLM"]</code></td>
+<td>加载用的模型类：因果语言模型（decoder + LM head）</td>
+</tr>
+<tr>
+<td><code>model_type</code></td>
+<td><code>"ergo"</code></td>
+<td>transformers 用它找到 <code>ErgoConfig</code> / <code>ErgoModel</code></td>
+</tr>
+<tr>
+<td><code>model_flavor</code></td>
+<td><code>"55b"</code></td>
+<td>规格名，对应 55B 激活参数（元信息，HF 不用）</td>
+</tr>
+<tr>
+<td><code>num_hidden_layers</code></td>
+<td>64</td>
+<td>decoder 层数</td>
+</tr>
+<tr>
+<td><code>hidden_size</code></td>
+<td>8192</td>
+<td>残差流的宽度 <span class="math">\(d\)</span></td>
+</tr>
+<tr>
+<td><code>vocab_size</code></td>
+<td>262144</td>
+<td>词表大小 <span class="math">\(2^{18}\)</span>；embedding 和 LM head 都是 262144 × 8192</td>
+</tr>
+<tr>
+<td><code>tie_word_embeddings</code></td>
+<td>false</td>
+<td>输入 embedding 和输出 LM head <strong>不共享</strong>权重（embedding 用 fp32 存，LM head 用 bf16 存）</td>
+</tr>
+<tr>
+<td><code>torch_dtype</code></td>
+<td><code>"bfloat16"</code></td>
+<td>默认计算精度。norm、gate、router、embedding 被强制保留 fp32</td>
+</tr>
+<tr>
+<td><code>rms_norm_eps</code></td>
+<td>1e-12</td>
+<td>所有 RMSNorm 的 <span class="math">\(\epsilon\)</span>。norm 在 fp32 下计算，所以可以取得很小</td>
+</tr>
+<tr>
+<td><code>bos_token_id</code> / <code>eos_token_id</code> / <code>pad_token_id</code></td>
+<td>2 / 1 / 0</td>
+<td><code>&lt;bos&gt;</code> / <code>&lt;ctrl100&gt;</code> / <code>&lt;pad&gt;</code>。chat 模板中每一轮对话都以 <code>&lt;ctrl100&gt;</code> 结束</td>
+</tr>
+</tbody>
+</table>
+<h3>2.2 Attention</h3>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>num_attention_heads</code></td>
+<td>64</td>
+<td>Q 头数 <span class="math">\(n_h\)</span></td>
+</tr>
+<tr>
+<td><code>num_key_value_heads</code></td>
+<td>8</td>
+<td>K/V 头数 <span class="math">\(n_{kv}\)</span>。GQA：每 8 个 Q 头共享 1 组 KV</td>
+</tr>
+<tr>
+<td><code>head_dim</code></td>
+<td>128</td>
+<td>每个头的维度 <span class="math">\(d_h\)</span>。<span class="math">\(n_h d_h = 8192 = d\)</span></td>
+</tr>
+<tr>
+<td><code>local_attention_window</code></td>
+<td>512</td>
+<td>Sliding 层的窗口长度。HF 里映射为 <code>sliding_window</code></td>
+</tr>
+<tr>
+<td><code>global_attention_every_n_layers</code></td>
+<td>4</td>
+<td>每 4 层中的第 4 层是 Global：<code>(i+1) % 4 == 0</code>，即层 3, 7, …, 63</td>
+</tr>
+<tr>
+<td><code>global_attention_scale</code></td>
+<td>null</td>
+<td>如果设置，Global 层会把 Q、K 各乘以 <span class="math">\(\sqrt{s}\)</span>（等于 logits 乘以 <span class="math">\(s\)</span>）。HF 注释说这是给“预训练后又做了上下文扩展”的 checkpoint 用的。这里是 null，所以不额外缩放</td>
+</tr>
+<tr>
+<td><code>rope_theta</code></td>
+<td>1e6</td>
+<td>RoPE 的基频。<strong>只用在 Sliding 层</strong>，Global 层不加位置编码（NoPE）</td>
+</tr>
+<tr>
+<td><code>max_position_embeddings</code></td>
+<td>1048576</td>
+<td>最大上下文 1M。<code>ErgoConfig</code> 的默认值是 524288，发布的 checkpoint 写的是 1M</td>
+</tr>
+</tbody>
+</table>
+<h3>2.3 FFN / MoE</h3>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>num_dense_blocks</code></td>
+<td>1</td>
+<td>前 1 层（层 0）用 Dense FFN，不用 MoE</td>
+</tr>
+<tr>
+<td><code>first_dense_intermediate_size</code></td>
+<td>32768</td>
+<td>层 0 Dense FFN 的中间维度：8192 → 32768 → 8192</td>
+</tr>
+<tr>
+<td><code>num_experts</code></td>
+<td>256</td>
+<td>每个 MoE 层的 routed expert 个数</td>
+</tr>
+<tr>
+<td><code>num_experts_per_tok</code></td>
+<td>8</td>
+<td>每个 token 激活的专家数（top-k）</td>
+</tr>
+<tr>
+<td><code>moe_intermediate_size</code></td>
+<td>4096</td>
+<td>每个 routed expert 的中间维度</td>
+</tr>
+<tr>
+<td><code>intermediate_size</code></td>
+<td>4096</td>
+<td>通用字段，<code>ErgoConfig</code> 里没有这个字段，HF 不使用。数值和 <code>moe_intermediate_size</code> 相同</td>
+</tr>
+<tr>
+<td><code>shared_intermediate_size</code></td>
+<td>8192</td>
+<td>shared expert 的中间维度，所有 token 都会经过它</td>
+</tr>
+<tr>
+<td><code>moe_routing_method</code></td>
+<td><code>"sigmoid_topk"</code></td>
+<td>router 先对 logits 做 sigmoid 得到打分，再取 top-k（不是 softmax）</td>
+</tr>
+<tr>
+<td><code>moe_load_balance_strategy</code></td>
+<td><code>"deepseek"</code></td>
+<td>DeepSeek-V3 式的无辅助损失负载均衡：每个专家有一个 bias，<strong>只在选专家时</strong>加上（权重里叫 <code>router_bias</code>，HF 里叫 <code>e_score_correction_bias</code>）</td>
+</tr>
+<tr>
+<td><code>moe_routed_scaling_factor</code></td>
+<td>2.8284… = <span class="math">\(\sqrt{8}\)</span></td>
+<td>routed expert 的加权和要乘上的系数，原因见第 6 节</td>
+</tr>
+<tr>
+<td><code>moe_expert_output_rms_norm</code></td>
+<td>true</td>
+<td>每个专家的输出过一个 RMSNorm，每个专家有自己的 norm 权重</td>
+</tr>
+<tr>
+<td><code>moe_latent_size</code></td>
+<td>0</td>
+<td>训练框架的字段，HF 不使用。从名字看，应该是“先把 token 投影到一个低维 latent 再进专家”的选项，0 表示关闭（这是推断）</td>
+</tr>
+</tbody>
+</table>
+<h3>2.4 部署相关</h3>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>quantization_config.quant_method</code></td>
+<td><code>"mxfp4"</code></td>
+<td>专家的 up/down 权重用 MXFP4 存：每个 uint8 打包 2 个 FP4（E2M1），每 32 个元素共享 1 个 uint8 的 E8M0 scale。attention、shared expert、dense FFN、LM head 仍然是 BF16</td>
+</tr>
+<tr>
+<td><code>source_tp_size</code></td>
+<td>1</td>
+<td>从训练 checkpoint 转换时的张量并行数，1 表示权重没有按 TP 切分（元信息）</td>
+</tr>
+</tbody>
+</table>
+<p>从权重的 shape 也能直接验证上面这些参数（以层 1 为例）：</p>
+<pre><code>attention.wqkv.weight            BF16 [10240, 8192]      # (64+8+8)×128 = 10240
+attention.wo.weight              BF16 [8192, 8192]
+attention.q_norm / k_norm        F32  [128]
+feed_forward.gate_kernel         BF16 [8192, 256]        # router
+feed_forward.router_bias         F32  [256]
+feed_forward.up_proj             U8   [256, 4096, 4096]  # 4096 × (8192/2)：FP4 两个一字节
+feed_forward.up_proj_scale       U8   [256, 4096, 256]   # 8192/32 = 256 个 block scale
+feed_forward.down_proj           U8   [256, 8192, 2048]  # 8192 × (4096/2)
+feed_forward.expert_output_norm  F32  [256, 8192]        # 每个专家一个 RMSNorm
+feed_forward.shared_up_proj      BF16 [8192, 8192]
+feed_forward.shared_down_proj    BF16 [8192, 8192]
+post_attention_residual.scale    F32  [8192]             # residual gate 的 w
+</code></pre>
+<p>层 0 的 FFN 是 <code>up [32768, 8192]</code> 和 <code>down [8192, 32768]</code>，只有两个矩阵，所以它和所有专家一样<strong>没有 SwiGLU 那种 gate 矩阵</strong>。</p>
+<hr>
+<h2>3 记号</h2>
+<div class="math">$$
+\begin{aligned}
+&amp; d = \text{hidden\_size} = 8192 \\
+&amp; n_h = \text{num\_attention\_heads} = 64, \qquad n_{kv} = \text{num\_key\_value\_heads} = 8, \qquad G = n_h / n_{kv} = 8 \\
+&amp; d_h = \text{head\_dim} = 128 \\
+&amp; w = \text{local\_attention\_window} = 512 \\
+&amp; E = \text{num\_experts} = 256, \qquad K = \text{num\_experts\_per\_tok} = 8 \\
+&amp; d_e = \text{moe\_intermediate\_size} = 4096, \qquad d_s = \text{shared\_intermediate\_size} = 8192
+\end{aligned}
+$$</div>
+<p><span class="math">\(\mathbf h_t \in \mathbb R^{d}\)</span> 是第 <span class="math">\(t\)</span> 个 token 进入 attention 之前、经过 <code>input_layernorm</code> 的 hidden state。<span class="math">\(i\)</span> 表示 Q 头的编号，<span class="math">\(g(i) = \lfloor i / G \rfloor\)</span> 是它对应的 KV 头编号。</p>
+<hr>
+<h2>4 Attention：GQA + QK-Norm + RoPE/NoPE</h2>
+<p>下图是 attention 模块的展开图，底部是整个模型的数据流。图中的“公式 1–5”和本节的公式编号一一对应。</p>
+<p><img alt="attention" src="/figures/20261205_01_amazon_ergo_attention.svg"></p>
+<h3>4.1 融合的 QKV 投影（公式 1）</h3>
+<p>Ergo 用一个矩阵同时算出 Q、K、V：</p>
+<div class="math">$$
+\mathbf{qkv}_t = \mathbf W^{QKV} \mathbf h_t, \qquad
+\mathbf W^{QKV} \in \mathbb R^{(n_h + 2 n_{kv}) d_h \times d} = \mathbb R^{10240 \times 8192}
+\tag{1}
+$$</div>
+<h3>4.2 切分成多头（公式 2）</h3>
+<div class="math">$$
+[\mathbf q_{t,1}; \dots; \mathbf q_{t,64}],\ [\mathbf k_{t,1}; \dots; \mathbf k_{t,8}],\ [\mathbf v_{t,1}; \dots; \mathbf v_{t,8}] = \operatorname{split}(\mathbf{qkv}_t,\ [8192, 1024, 1024])
+\tag{2}
+$$</div>
+<p>每个 <span class="math">\(\mathbf q_{t,i}, \mathbf k_{t,j}, \mathbf v_{t,j} \in \mathbb R^{128}\)</span>。</p>
+<p>和 DeepSeek-V3 的 MLA 不同，这里<strong>没有低秩压缩</strong>，K/V 就是普通的 GQA：KV 头数从 64 减到 8，KV cache 直接变成 MHA 的 1/8。</p>
+<h3>4.3 QK-Norm（公式 3）</h3>
+<p>Q、K 在加 RoPE <strong>之前</strong>，各自按头做 RMSNorm。权重长度是 128，所有头共享：</p>
+<div class="math">$$
+\hat{\mathbf q}_{t,i} = \operatorname{RMSNorm}_{q}(\mathbf q_{t,i}), \qquad
+\hat{\mathbf k}_{t,j} = \operatorname{RMSNorm}_{k}(\mathbf k_{t,j})
+\tag{3}
+$$</div>
+<p>QK-Norm 能限制 <span class="math">\(\mathbf q^\top \mathbf k\)</span> 的大小，避免训练中 attention logits 爆炸，在大模型上已经很常见（Gemma 3、Qwen3 等都用）。V 不做 norm。</p>
+<h3>4.4 RoPE 只用在 Sliding 层（公式 4）</h3>
+<div class="math">$$
+\tilde{\mathbf q}_{t,i} =
+\begin{cases}
+\operatorname{RoPE}_t(\hat{\mathbf q}_{t,i}) &amp; \text{sliding 层} \\
+\hat{\mathbf q}_{t,i} &amp; \text{global 层 (NoPE)}
+\end{cases}
+\qquad
+\tilde{\mathbf k}_{t,j} \text{ 同理}
+\tag{4}
+$$</div>
+<p>两个实现细节：</p>
+<ul>
+<li><strong>interleaved 旋转</strong>：<code>rotate_half</code> 取的是 <code>x[..., ::2]</code> 和 <code>x[..., 1::2]</code>，也就是相邻的两维 <span class="math">\((x_0,x_1), (x_2,x_3), \dots\)</span> 组成一个旋转对（GPT-J / 原始 RoFormer 的写法），而不是 Llama 那种前一半和后一半配对。频率是 <span class="math">\(\theta_k = 10^{6 \cdot (-2k/128)}\)</span>。</li>
+<li><strong>角度用 float64 算</strong>：<span class="math">\(t \theta_k\)</span> 在 <span class="math">\(t \sim 10^6\)</span> 时，float32 的精度不够，相位会出错，所以代码里先在 float64 下算出 cos/sin，再转回计算精度。</li>
+</ul>
+<p>Global 层<strong>完全不加位置编码</strong>。它的位置信息来自两处：前面 Sliding 层通过 RoPE 已经写进 hidden state 的局部位置信息，以及因果 mask 本身。Llama 4 的 iRoPE（Meta AI, 2025）也是类似思路：每 4 层里有 1 层不加 RoPE 的全局注意力。这样做的好处是 Global 层没有“位置超过训练长度就外推”的问题，对 1M 上下文比较友好。</p>
+<h3>4.5 Attention 计算（公式 5）</h3>
+<p>对第 <span class="math">\(i\)</span> 个 Q 头，它只和对应的那组 KV 头 <span class="math">\(g(i)\)</span> 做 attention：</p>
+<div class="math">$$
+\mathbf o_{t,i} = \sum_{j \in \mathcal M(t)} \operatorname{Softmax}_j \left( \frac{\tilde{\mathbf q}_{t,i}^\top \tilde{\mathbf k}_{j,g(i)}}{\sqrt{d_h}} \right) \mathbf v_{j,g(i)},
+\qquad
+\mathcal M(t) =
+\begin{cases}
+\{ j : t - w &lt; j \le t \} &amp; \text{sliding 层，}w = 512 \\
+\{ j : j \le t \} &amp; \text{global 层}
+\end{cases}
+\tag{5}
+$$</div>
+<div class="math">$$
+\mathbf u_t = \mathbf W^{O} [\mathbf o_{t,1}; \dots; \mathbf o_{t,64}], \qquad \mathbf W^O \in \mathbb R^{8192 \times 8192}
+$$</div>
+<p>实现上就是 <code>repeat_kv</code>：把 8 个 KV 头各复制 8 份，凑成 64 个头，再走标准的 SDPA / FlashAttention。缩放系数固定为 <span class="math">\(1/\sqrt{128}\)</span>。如果 <code>global_attention_scale</code> 被设置了，Global 层会再乘一个系数，这个 checkpoint 没有设置。</p>
+<p>KV cache 里存的是 <span class="math">\(\tilde{\mathbf k}\)</span>（已经做过 norm 和 RoPE）和 <span class="math">\(\mathbf v\)</span>。</p>
+<hr>
+<h2>5 层排布：3 个 Sliding 接 1 个 Global，以及 KV Cache</h2>
+<p><img alt="layers" src="/figures/20261205_03_amazon_ergo_layers_kvcache.svg"></p>
+<p><code>layer_types</code> 的生成规则是：</p>
+<pre><code class="language-python">&quot;sliding_attention&quot; if (layer_idx + 1) % 4 else &quot;full_attention&quot;
+</code></pre>
+<p>所以 64 层是 16 组 <code>S S S G</code>：48 层 Sliding，16 层 Global，第一个 Global 层是层 3，最后一层（层 63）也是 Global。</p>
+<h3>5.1 KV Cache 的大小</h3>
+<p>每层每个 token 的 KV（BF16）：</p>
+<div class="math">$$
+2 \times n_{kv} \times d_h \times 2\ \text{bytes} = 2 \times 8 \times 128 \times 2 = 4\ \text{KiB}
+$$</div>
+<ul>
+<li><strong>Sliding 层</strong>：最多只保留最近 512 个 token。48 层 × 512 × 4 KiB = <strong>96 MiB</strong>，和上下文长度无关。</li>
+<li><strong>Global 层</strong>：保留全部 token。16 层 × 4 KiB = <strong>64 KiB / token</strong>。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>上下文长度</th>
+<th>Ergo（16 G + 48 S）</th>
+<th>64 层全 Global（GQA-8）</th>
+<th>64 层全 Global（MHA）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8K</td>
+<td>0.59 GiB</td>
+<td>2 GiB</td>
+<td>16 GiB</td>
+</tr>
+<tr>
+<td>128K</td>
+<td>8.1 GiB</td>
+<td>32 GiB</td>
+<td>256 GiB</td>
+</tr>
+<tr>
+<td>1M</td>
+<td><strong>64.1 GiB</strong></td>
+<td>256 GiB</td>
+<td>2048 GiB</td>
+</tr>
+</tbody>
+</table>
+<p>上下文足够长以后，KV cache 基本只剩 Global 层，约为“全部 Global”的 1/4。再加上 GQA 带来的 1/8，总共大约是 MHA 的 <strong>1/32</strong>。这是 Ergo 能在推理时支持 1M 上下文的关键之一。</p>
+<p>计算量也是同样的道理：Sliding 层每个 query 只和 512 个 key 做内积，attention 的 <span class="math">\(O(N^2)\)</span> 部分只出现在 16 个 Global 层里。</p>
+<hr>
+<h2>6 MoE：Sigmoid Router + 256 个 ReLU² 专家 + 共享专家</h2>
+<p><img alt="moe" src="/figures/20261205_02_amazon_ergo_moe.svg"></p>
+<p>记 MoE 的输入（经过 <code>pre_feedforward_layernorm</code>）为 <span class="math">\(\mathbf x_t \in \mathbb R^{8192}\)</span>。</p>
+<h3>6.1 Router（公式 6–8）</h3>
+<p>Router 是一个 fp32 的线性层 <span class="math">\(\mathbf W^g \in \mathbb R^{256 \times 8192}\)</span>（权重 <code>gate_kernel</code>），logits 的累加也在 fp32 下进行：</p>
+<div class="math">$$
+s_{t,e} = \sigma\!\left( \mathbf W^g_e \mathbf x_t \right), \qquad e = 1, \dots, 256
+\tag{6}
+$$</div>
+<div class="math">$$
+\mathcal T_t = \operatorname{TopK}_8 \left( \{ s_{t,e} + b_e \}_{e=1}^{256} \right)
+\tag{7}
+$$</div>
+<div class="math">$$
+w_{t,e} = \frac{s_{t,e}}{\sum_{e' \in \mathcal T_t} s_{t,e'}} \cdot \sqrt{8}, \qquad e \in \mathcal T_t
+\tag{8}
+$$</div>
+<ul>
+<li><strong>sigmoid 而不是 softmax</strong>：每个专家的打分互相独立，不需要在 256 个专家之间竞争归一化。和 DeepSeek-V3（DeepSeek-AI, 2024）一样。</li>
+<li><strong>bias <span class="math">\(b_e\)</span> 只用在选择上</strong>（公式 7）。算权重时（公式 8）用的是原始的 <span class="math">\(s_{t,e}\)</span>。训练中，过载的专家 <span class="math">\(b_e\)</span> 调小，空闲的专家 <span class="math">\(b_e\)</span> 调大，以此做负载均衡，不需要额外的 auxiliary loss。这就是 <code>moe_load_balance_strategy = "deepseek"</code>。</li>
+<li><strong><span class="math">\(\sqrt{8}\)</span> 的来历（根据代码公式推导，非官方解释）</strong>：每个专家的输出都过了 RMSNorm，所以 RMS <span class="math">\(\approx 1\)</span>。权重 <span class="math">\(w\)</span> 归一化后和为 1，如果 8 个专家的输出近似不相关、权重也差不多，那么 <span class="math">\(\sum_e (w_e/\sqrt{8})\, \mathbf y_e\)</span> 的 RMS 约为 <span class="math">\(\sqrt{8 \cdot (1/8)^2} = 1/\sqrt{8}\)</span>。乘上 <span class="math">\(\sqrt{8}\)</span> 以后，routed 部分的 RMS 回到 <span class="math">\(\approx 1\)</span>，和 shared expert（也是 RMS <span class="math">\(\approx 1\)</span>）处在同一个量级。<code>ErgoConfig</code> 的默认值也写成了 <code>8**0.5</code>，和这个推导吻合。</li>
+</ul>
+<h3>6.2 专家（公式 9）</h3>
+<p>每个 routed expert 都是<strong>没有 gate 的两层 MLP</strong>，激活函数是 ReLU²：</p>
+<div class="math">$$
+E_e(\mathbf x) = \mathbf W^{down}_e \, \operatorname{ReLU}(\mathbf W^{up}_e \mathbf x)^2,
+\qquad \mathbf W^{up}_e \in \mathbb R^{4096 \times 8192},\ \mathbf W^{down}_e \in \mathbb R^{8192 \times 4096}
+$$</div>
+<div class="math">$$
+\mathbf y^{\text{routed}}_t = \sum_{e \in \mathcal T_t} w_{t,e} \cdot \operatorname{RMSNorm}_e\big(E_e(\mathbf x_t)\big)
+\tag{9}
+$$</div>
+<ul>
+<li><strong>ReLU² 没有 gate</strong>：SwiGLU 每个专家要 3 个矩阵（gate/up/down），ReLU² 只要 2 个。中间维度相同时参数少了 1/3。ReLU² 来自 Primer（So et al., 2021），NVIDIA Nemotron 系列也在用，激活值稀疏，对量化和推理都比较友好。</li>
+<li><strong>每个专家有自己的 RMSNorm</strong>（权重 <code>[256, 8192]</code>）：把各个专家输出的尺度拉齐，router 的权重 <span class="math">\(w\)</span> 就只负责“混合比例”，不用再管尺度。上面 <span class="math">\(\sqrt{8}\)</span> 的推导也依赖这一点。</li>
+</ul>
+<h3>6.3 共享专家（公式 10）</h3>
+<div class="math">$$
+\mathbf y^{\text{shared}}_t = \operatorname{RMSNorm}_s \big( \mathbf W^{down}_s \, \operatorname{ReLU}(\mathbf W^{up}_s \mathbf x_t)^2 \big),
+\qquad \mathbf W^{up}_s \in \mathbb R^{8192 \times 8192}
+$$</div>
+<div class="math">$$
+\mathbf y_t = \mathbf y^{\text{routed}}_t + \mathbf y^{\text{shared}}_t
+\tag{10}
+$$</div>
+<p>共享专家的中间维度是 8192，相当于 2 个 routed expert，所有 token 都要经过它，权重固定为 1。</p>
+<p><strong>层 0 不是 MoE</strong>，而是一个大的 Dense FFN：<span class="math">\(8192 \rightarrow 32768 \rightarrow 8192\)</span>，同样是 ReLU²、没有 gate。第一层用 dense FFN 是 DeepSeek-V3（前 3 层）、Kimi K2 等模型的常见做法：最底层的表示还很“浅”，路由不稳定，用 dense 更容易训练。</p>
+<h3>6.4 每个 token 实际算了多少</h3>
+<table>
+<thead>
+<tr>
+<th>部分</th>
+<th>每个 MoE 层的参数</th>
+<th>每个 token 激活的参数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>256 个 routed expert</td>
+<td>256 × 2 × 8192 × 4096 = 17.2B</td>
+<td>8 × 67.1M = 537M</td>
+</tr>
+<tr>
+<td>shared expert</td>
+<td>134M</td>
+<td>134M</td>
+</tr>
+<tr>
+<td>router</td>
+<td>2.1M</td>
+<td>2.1M</td>
+</tr>
+</tbody>
+</table>
+<p>激活比例只有 8/256 = 3.1%，这是 1.1T 模型只激活 55B 的主要原因。</p>
+<hr>
+<h2>7 Decoder Layer：Sandwich Norm + Residual Gate</h2>
+<p><img alt="block" src="/figures/20261205_04_amazon_ergo_decoder_block.svg"></p>
+<p>这个结构适用于全部 64 层，各层只有 FFN 不同：层 0 是 Dense FFN，层 1–63 是 MoE。每一层有 <strong>4 个 RMSNorm 和 2 个 residual gate</strong>：</p>
+<div class="math">$$
+\begin{aligned}
+\mathbf a &amp;= \operatorname{Norm}_{\text{post-attn}}\Big( \operatorname{Attn}\big( \operatorname{Norm}_{\text{in}}(\mathbf x^{(l)}) \big) \Big) \\
+\mathbf x' &amp;= \sigma(\mathbf w_a) \odot \mathbf a + \sqrt{1 - \sigma(\mathbf w_a)^2} \odot \mathbf x^{(l)} \\
+\mathbf f &amp;= \operatorname{Norm}_{\text{post-ffn}}\Big( \operatorname{FFN}\big( \operatorname{Norm}_{\text{pre-ffn}}(\mathbf x') \big) \Big) \\
+\mathbf x^{(l+1)} &amp;= \sigma(\mathbf w_f) \odot \mathbf f + \sqrt{1 - \sigma(\mathbf w_f)^2} \odot \mathbf x'
+\end{aligned}
+$$</div>
+<p>其中 <span class="math">\(\mathbf x^{(l)}\)</span> 是第 <span class="math">\(l\)</span> 层的输入，也就是第 <span class="math">\(l-1\)</span> 层的输出（<span class="math">\(\mathbf x^{(0)}\)</span> 是 embedding 的输出），整个残差流都以 fp32 保存；<span class="math">\(\mathbf w_a, \mathbf w_f \in \mathbb R^{8192}\)</span> 是可学习参数，每个 hidden 维度一个，初始化为 0。</p>
+<p><strong>Sandwich norm</strong>：分支的输入和输出各做一次 RMSNorm（Gemma 2/3 也是这样；Gemma Team, 2024; 2025）。分支输出被 norm 到 RMS <span class="math">\(\approx 1\)</span>，残差流就不会因为某一层输出特别大而被“冲掉”。</p>
+<p><strong>Residual gate</strong> 是 Ergo 比较特别的地方。代码里写的是</p>
+<pre><code class="language-python">branch_gate   = sigmoid(w)
+residual_gate = sqrt(1 + branch_gate) * exp(-0.5 * softplus(w))
+</code></pre>
+<p>因为 <span class="math">\(e^{-\frac12 \operatorname{softplus}(w)} = (1+e^w)^{-1/2} = \sqrt{1 - \sigma(w)}\)</span>，所以</p>
+<div class="math">$$
+r = \sqrt{1+\sigma(w)} \cdot \sqrt{1-\sigma(w)} = \sqrt{1 - \sigma(w)^2}, \qquad g^2 + r^2 = 1
+$$</div>
+<p>也就是说，<strong>分支系数和残差系数的平方和恒为 1</strong>。如果分支输出和残差近似不相关、RMS 都 <span class="math">\(\approx 1\)</span>，那么混合后的 RMS 仍然 <span class="math">\(\approx 1\)</span>。从公式看，这是一个<strong>保方差的残差连接</strong>（这是我们的推导，Amazon 没有官方说明）：普通的 <span class="math">\(\mathbf x + f(\mathbf x)\)</span> 每过一层方差就会变大，堆 64 层以后残差流的尺度会一直增长，而这里尺度始终保持稳定。</p>
+<ul>
+<li>初始化 <span class="math">\(w=0\)</span> 时，<span class="math">\(g = 0.5\)</span>，<span class="math">\(r = \sqrt{0.75} \approx 0.866\)</span>，残差占主导。</li>
+<li><span class="math">\(w \to -\infty\)</span> 时 <span class="math">\(g \to 0\)</span>，这一层几乎被跳过；<span class="math">\(w \to +\infty\)</span> 时这一层的输出几乎替换掉残差。</li>
+<li>每个维度有自己的 <span class="math">\(w\)</span>，模型可以对每个通道分别决定“记住多少旧信息，写入多少新信息”。</li>
+</ul>
+<p>在精度上，残差流、embedding、所有 norm、gate 参数和 router 都保持 fp32，只有 attention 和 FFN 分支内部的 matmul 用 BF16（专家权重是 MXFP4）。</p>
+<hr>
+<h2>8 参数量与 MXFP4</h2>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>参数量</th>
+<th>每个 token 激活</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Attention（64 层 × 151M）</td>
+<td>9.66B</td>
+<td>9.66B</td>
+</tr>
+<tr>
+<td>Routed experts（63 层 × 17.2B）</td>
+<td>1082.3B</td>
+<td>33.8B</td>
+</tr>
+<tr>
+<td>Shared experts（63 层 × 134M）</td>
+<td>8.46B</td>
+<td>8.46B</td>
+</tr>
+<tr>
+<td>Dense FFN（层 0）</td>
+<td>0.54B</td>
+<td>0.54B</td>
+</tr>
+<tr>
+<td>Router + norm + gate</td>
+<td>~0.3B</td>
+<td>~0.3B</td>
+</tr>
+<tr>
+<td>输入 embedding</td>
+<td>2.15B</td>
+<td>（查表）</td>
+</tr>
+<tr>
+<td>LM head</td>
+<td>2.15B</td>
+<td>2.15B</td>
+</tr>
+<tr>
+<td><strong>合计</strong></td>
+<td><strong>1.106T</strong></td>
+<td><strong>54.8B</strong>（不含输入 embedding）</td>
+</tr>
+</tbody>
+</table>
+<p>和 README 写的“1.1T total / 55B active”一致。可以看到 <strong>98% 的参数都在 routed expert 里</strong>，所以只量化专家就能把模型体积压下来（MX 格式见 Open Compute Project, 2023）：</p>
+<div class="math">$$
+1082.3\text{B} \times \frac{4.25\ \text{bit}}{8} + 21\text{B} \times 2\ \text{B} + 2.15\text{B} \times 4\ \text{B} \approx 626\ \text{GB}
+$$</div>
+<p>这里 4.25 bit = 4 bit 的 E2M1 值，加上每 32 个元素分摊的 8 bit E8M0 scale。算出来正好是 HF 页面上 MXFP4 版本的 626 GB 下载大小（BF16 版本是 2.22 TB）。</p>
+<hr>
+<h2>9 与 DeepSeek-V3 的对比</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>DeepSeek-V3</th>
+<th>Amazon Ergo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>总参数 / 激活</td>
+<td>671B / 37B</td>
+<td>1.1T / 55B</td>
+</tr>
+<tr>
+<td>层数 / hidden</td>
+<td>61 / 7168</td>
+<td>64 / 8192</td>
+</tr>
+<tr>
+<td>Attention</td>
+<td>MLA（低秩压缩 KV，<span class="math">\(d_c = 512\)</span>）</td>
+<td>GQA-8 + 3:1 Sliding(512)/Global</td>
+</tr>
+<tr>
+<td>位置编码</td>
+<td>解耦 RoPE（64 维）</td>
+<td>Sliding 层 RoPE，Global 层 NoPE</td>
+</tr>
+<tr>
+<td>QK-Norm</td>
+<td>无（<span class="math">\(c^Q\)</span>、<span class="math">\(c^{KV}\)</span> 有 norm）</td>
+<td>有</td>
+</tr>
+<tr>
+<td>Dense 层</td>
+<td>前 3 层</td>
+<td>前 1 层</td>
+</tr>
+<tr>
+<td>专家</td>
+<td>256 选 8，SwiGLU，中间维 2048</td>
+<td>256 选 8，ReLU²（无 gate），中间维 4096</td>
+</tr>
+<tr>
+<td>共享专家</td>
+<td>1 个</td>
+<td>1 个（中间维 8192），输出有 RMSNorm</td>
+</tr>
+<tr>
+<td>Router</td>
+<td>sigmoid + bias 负载均衡，<span class="math">\(\times 2.5\)</span></td>
+<td>sigmoid + bias 负载均衡，<span class="math">\(\times \sqrt{8}\)</span>，专家输出 RMSNorm</td>
+</tr>
+<tr>
+<td>残差</td>
+<td>Pre-Norm，<span class="math">\(\mathbf x + f(\mathbf x)\)</span></td>
+<td>Sandwich Norm + 保方差 residual gate</td>
+</tr>
+<tr>
+<td>上下文</td>
+<td>128K</td>
+<td>1M</td>
+</tr>
+</tbody>
+</table>
+<p>两者降低 KV cache 的思路不同。MLA 是在<strong>每一层内部</strong>压缩 KV 的维度；Ergo 是在<strong>层与层之间</strong>做取舍，大部分层只看局部窗口，只有 1/4 的层保留完整历史。Ergo 的方案对推理引擎更友好：GQA 和 sliding window 是 vLLM / SGLang / FlashAttention 早就支持的标准算子，不需要像 MLA 那样专门写 kernel 来做矩阵吸收。</p>
+<hr>
+<h2>10 小结</h2>
+<p>Amazon Ergo 的架构可以概括为以下几点：</p>
+<ol>
+<li><strong>Attention 省 KV cache</strong>：GQA（64/8）乘以 Sliding(512)/Global 的 3:1 混合，1M 上下文时 KV cache 约 64 GiB，是 MHA 的 1/32。Global 层用 NoPE，避免 RoPE 在超长上下文上的外推问题。</li>
+<li><strong>MoE 稀疏度高</strong>：256 选 8 + 1 个共享专家，98% 的参数在专家里，激活比例 3%。ReLU² 去掉 gate 矩阵后，每个专家少了 1/3 参数，可以把中间维度做到 4096。</li>
+<li><strong>到处都在控制尺度</strong>：QK-Norm、专家输出 RMSNorm、<span class="math">\(\sqrt{8}\)</span> 缩放、sandwich norm、<span class="math">\(g^2+r^2=1\)</span> 的 residual gate，再加上 fp32 的残差流和 norm。从代码看，这些设计都在做同一件事：让 64 层、1.1T 参数的模型在训练和低精度推理时，数值尺度保持稳定。</li>
+<li><strong>为部署设计</strong>：只用 MXFP4 量化专家权重，模型 626 GB，单个 8×B200/GB200 节点就能放下。所有算子都是推理框架已有的标准实现。</li>
+</ol>
+<hr>
+<h2>参考文献</h2>
+<p>Amazon FMR. Ergo. Hugging Face model card, 2026. URL <a href="https://huggingface.co/Amazon-FMR/Ergo">https://huggingface.co/Amazon-FMR/Ergo</a>.</p>
+<p>DeepSeek-AI. DeepSeek-V3 technical report. <em>arXiv preprint arXiv:2412.19437</em>, 2024.</p>
+<p>Gemma Team. Gemma 2: Improving open language models at a practical size. <em>arXiv preprint arXiv:2408.00118</em>, 2024.</p>
+<p>Gemma Team. Gemma 3 technical report. <em>arXiv preprint arXiv:2503.19786</em>, 2025.</p>
+<p>Meta AI. The Llama 4 herd: The beginning of a new era of natively multimodal AI innovation. Blog post, 2025. URL <a href="https://ai.meta.com/blog/llama-4-multimodal-intelligence/">https://ai.meta.com/blog/llama-4-multimodal-intelligence/</a>.</p>
+<p>Open Compute Project. OCP Microscaling Formats (MX) specification, version 1.0. Technical specification, 2023. URL <a href="https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf">https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf</a>.</p>
+<p>David R. So, Wojciech Mańke, Hanxiao Liu, Zihang Dai, Noam Shazeer, and Quoc V. Le. Primer: Searching for efficient transformers for language modeling. In <em>Advances in Neural Information Processing Systems (NeurIPS)</em>, 2021.</p>
+<p>Thomas Wolf, Lysandre Debut, Victor Sanh, Julien Chaumond, Clement Delangue, Anthony Moi, Pierric Cistac, Tim Rault, Rémi Louf, Morgan Funtowicz, Joe Davison, Sam Shleifer, Patrick von Platen, Clara Ma, Yacine Jernite, Julien Plu, Canwen Xu, Teven Le Scao, Sylvain Gugger, Mariama Drame, Quentin Lhoest, and Alexander M. Rush. Transformers: State-of-the-art natural language processing. In <em>Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing: System Demonstrations</em>, pp. 38–45, 2020. Ergo 实现：<code>modeling_ergo.py</code> / <code>configuration_ergo.py</code>，URL <a href="https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo">https://github.com/huggingface/transformers/tree/main/src/transformers/models/ergo</a>.</p>
+<p>本站相关文章：<a href="https://songhuiming.github.io/pages/2025/03/20/deepseek-v3-multi-head-latent-attention-mla/">DeepSeek V3 Multi-head Latent Attention (MLA)</a></p>
+<script type="text/javascript">if (!document.getElementById('mathjaxscript_pelican_#%@#$@#')) {
+    var align = "center",
+        indent = "0em",
+        linebreak = "false";
+
+    if (false) {
+        align = (screen.width < 768) ? "left" : align;
+        indent = (screen.width < 768) ? "0em" : indent;
+        linebreak = (screen.width < 768) ? 'true' : linebreak;
+    }
+
+    var mathjaxscript = document.createElement('script');
+    mathjaxscript.id = 'mathjaxscript_pelican_#%@#$@#';
+    mathjaxscript.type = 'text/javascript';
+    mathjaxscript.src = 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.3/latest.js?config=TeX-AMS-MML_HTMLorMML';
+
+    var configscript = document.createElement('script');
+    configscript.type = 'text/x-mathjax-config';
+    configscript[(window.opera ? "innerHTML" : "text")] =
+        "MathJax.Hub.Config({" +
+        "    config: ['MMLorHTML.js']," +
+        "    TeX: { extensions: ['AMSmath.js','AMSsymbols.js','noErrors.js','noUndefined.js','color.js'], equationNumbers: { autoNumber: 'none' } }," +
+        "    jax: ['input/TeX','input/MathML','output/HTML-CSS']," +
+        "    extensions: ['tex2jax.js','mml2jax.js','MathMenu.js','MathZoom.js']," +
+        "    displayAlign: '"+ align +"'," +
+        "    displayIndent: '"+ indent +"'," +
+        "    showMathMenu: true," +
+        "    messageStyle: 'normal'," +
+        "    tex2jax: { " +
+        "        inlineMath: [ ['\\\\(','\\\\)'] ], " +
+        "        displayMath: [ ['$$','$$'] ]," +
+        "        processEscapes: true," +
+        "        preview: 'TeX'," +
+        "    }, " +
+        "    'HTML-CSS': { " +
+        "        availableFonts: ['STIX', 'TeX']," +
+        "        preferredFont: 'STIX'," +
+        "        styles: { '.MathJax_Display, .MathJax .mo, .MathJax .mi, .MathJax .mn': {color: 'inherit ! important'} }," +
+        "        linebreaks: { automatic: "+ linebreak +", width: '90% container' }," +
+        "    }, " +
+        "}); " +
+        "if ('default' !== 'default') {" +
+            "MathJax.Hub.Register.StartupHook('HTML-CSS Jax Ready',function () {" +
+                "var VARIANT = MathJax.OutputJax['HTML-CSS'].FONTDATA.VARIANT;" +
+                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
+                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
+                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
+                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
+            "});" +
+            "MathJax.Hub.Register.StartupHook('SVG Jax Ready',function () {" +
+                "var VARIANT = MathJax.OutputJax.SVG.FONTDATA.VARIANT;" +
+                "VARIANT['normal'].fonts.unshift('MathJax_default');" +
+                "VARIANT['bold'].fonts.unshift('MathJax_default-bold');" +
+                "VARIANT['italic'].fonts.unshift('MathJax_default-italic');" +
+                "VARIANT['-tex-mathit'].fonts.unshift('MathJax_default-italic');" +
+            "});" +
+        "}";
+
+    (document.body || document.getElementsByTagName('head')[0]).appendChild(configscript);
+    (document.body || document.getElementsByTagName('head')[0]).appendChild(mathjaxscript);
+}
+</script></div>
+    <footer>
+<p class="meta">
+  <span class="byline author vcard">
+    Posted by <span class="fn">
+        <a href="/author/shm.html">shm</a>
+    </span>
+  </span>
+<time datetime="2026-12-06T00:00:00-06:00" pubdate>Sun 06 December 2026</time>  <span class="categories">
+    <a class='category' href='/category/python.html'>Python</a>
+  </span>
+  <span class="categories">
+    <a class="category" href="/tag/llm.html">LLM</a>,    <a class="category" href="/tag/moe.html">MoE</a>,    <a class="category" href="/tag/attention.html">attention</a>,    <a class="category" href="/tag/gqa.html">GQA</a>,    <a class="category" href="/tag/sliding-window.html">sliding window</a>  </span>
+</p><div class="sharing">
+</div>    </footer>
+  </article>
+
+</div>
+<aside class="sidebar">
+  <section>
+    <h1>Recent Posts</h1>
+    <ul id="recent_posts">
+      <li class="post">
+          <a href="/pages/2026/12/06/amazon-ergo-mo-xing-jia-gou-jie-du/">Amazon Ergo 模型架构解读：GQA + Sliding/Global 混合注意力 + 256 专家 MoE</a>
+      </li>
+      <li class="post">
+          <a href="/pages/2026/11/26/flashattention-quan-jie-cong-online-softmax-fen-kuai-ji-suan-dao-blackwell-shang-de-flashattention-4/">FlashAttention：从 Online Softmax 分块计算到 FlashAttention-4</a>
+      </li>
+      <li class="post">
+          <a href="/pages/2026/10/10/kai-yuan-da-yu-yan-mo-xing-de-chang-shang-xia-wen-zhu-yi-li-ji-zhi-zong-shu-cong-softmax-attention-dao-xi-shu-ya-suo-yu-xian-xing-ji-yi/">开源大语言模型的长上下文注意力机制综述：从 Softmax Attention 到稀疏、压缩与线性记忆</a>
+      </li>
+      <li class="post">
+          <a href="/pages/2026/08/01/kda-cong-xian-xing-zhu-yi-li-dao-kimi-delta-attention/">KDA - 从线性注意力到 Kimi Delta Attention</a>
+      </li>
+      <li class="post">
+          <a href="/pages/2026/06/30/glm-5-from-vibe-coding-to-agentic-engineering/">GLM-5: From Vibe Coding to Agentic Engineering</a>
+      </li>
+    </ul>
+  </section>
+  <section>
+      
+    <h1>Categories</h1>
+    <ul id="recent_posts">
+        <li><a href="/category/career-growth.html">career growth</a></li>
+        <li><a href="/category/linux.html">Linux</a></li>
+        <li><a href="/category/python.html">Python</a></li>
+        <li><a href="/category/rthers.html">Rthers</a></li>
+    </ul>
+  </section>
+ 
+
+  <section>
+  <h1>Tags</h1>
+    <a href="/tag/llm.html">LLM</a>,    <a href="/tag/moe.html">MoE</a>,    <a href="/tag/attention.html">attention</a>,    <a href="/tag/gqa.html">GQA</a>,    <a href="/tag/sliding-window.html">sliding window</a>,    <a href="/tag/flashattention.html">FlashAttention</a>,    <a href="/tag/gpu.html">GPU</a>,    <a href="/tag/cuda.html">CUDA</a>,    <a href="/tag/kernel.html">kernel</a>,    <a href="/tag/python.html">python</a>,    <a href="/tag/ai.html">AI</a>,    <a href="/tag/aigc.html">AIGC</a>,    <a href="/tag/deepseek.html">DeepSeek</a>,    <a href="/tag/glm.html">GLM</a>,    <a href="/tag/agi.html">AGI</a>,    <a href="/tag/aig.html">AIG</a>,    <a href="/tag/gpt.html">GPT</a>,    <a href="/tag/data-mining.html">data mining</a>,    <a href="/tag/sklearn.html">sklearn</a>,    <a href="/tag/pytorch.html">pytorch</a>,    <a href="/tag/career-growth.html">career growth</a>,    <a href="/tag/linux.html">linux</a>,    <a href="/tag/deep-learning.html">deep learning</a>,    <a href="/tag/leetcode.html">leetcode</a>,    <a href="/tag/dynamic-programming.html">dynamic programming</a>,    <a href="/tag/flask.html">flask</a>,    <a href="/tag/highcharts.html">highcharts</a>,    <a href="/tag/sql.html">sql</a>,    <a href="/tag/webcrawl.html">webCrawl</a>,    <a href="/tag/random-walk.html">random walk</a>,    <a href="/tag/multiprocessing.html">multiprocessing</a>,    <a href="/tag/data-visualization.html">data visualization</a>,    <a href="/tag/numpy.html">numpy</a>,    <a href="/tag/tensorflow.html">tensorflow</a>,    <a href="/tag/quant.html">quant</a>,    <a href="/tag/statsmodels.html">statsmodels</a>,    <a href="/tag/pandas.html">pandas</a>,    <a href="/tag/docker.html">docker</a>,    <a href="/tag/matplotlib.html">matplotlib</a>,    <a href="/tag/data-minging.html">data minging</a>,    <a href="/tag/remote-access.html">remote access</a>,    <a href="/tag/mysql.html">mysql</a>,    <a href="/tag/base.html">base</a>,    <a href="/tag/tweepy.html">tweepy</a>,    <a href="/tag/bokeh.html">bokeh</a>,    <a href="/tag/sentiment-analysis.html">sentiment analysis</a>,    <a href="/tag/map.html">map</a>,    <a href="/tag/apply.html">apply</a>,    <a href="/tag/apply_async.html">apply_async</a>,    <a href="/tag/git.html">git</a>,    <a href="/tag/pyqt.html">PyQt</a>,    <a href="/tag/cx_freeze.html">cx_freeze</a>,    <a href="/tag/tkinter.html">tkinter</a>,    <a href="/tag/pelican.html">pelican</a>,    <a href="/tag/spyre.html">spyre</a>,    <a href="/tag/shiny.html">shiny</a>,    <a href="/tag/r.html">R</a>,    <a href="/tag/re.html">re</a>  </section>
+
+
+    <section>
+        <h1>Social</h1>
+        <ul>
+            <li><a href="https://www.linkedin.com/pub/huiming-song/24/735/349" target="_blank">Linkedin</a></li>
+        </ul>
+    </section>
+    <section>
+        <h1>Blogroll</h1>
+        <ul>
+            <li><a href="http://easysas.blogspot.com/" target="_blank">my old SAS blog</a></li>
+        </ul>
+    </section>
+
+</aside>    </div>
+  </div>
+  <footer role="contentinfo"><p>
+    Copyright &copy;  2015&ndash;2026  shm &mdash;
+  <span class="credit">Powered by <a href="http://getpelican.com">Pelican</a></span>
+</p></footer>
+  <script src="/theme/js/modernizr-2.0.js"></script>
+  <script src="/theme/js/ender.js"></script>
+  <script src="/theme/js/octopress.js" type="text/javascript"></script>
+    <script type="text/javascript">
+    var _gaq = _gaq || [];
+    _gaq.push(['_setAccount', 'UA-65938411-1']);
+    _gaq.push(['_trackPageview']);
+    (function() {
+        var ga = document.createElement('script'); ga.type = 'text/javascript'; ga.async = true;
+        ga.src = ('https:' == document.location.protocol ? 'https://ssl' : 'http://www') + '.google-analytics.com/ga.js';
+        var s = document.getElementsByTagName('script')[0]; s.parentNode.insertBefore(ga, s);
+    })();
+
+    (function(i,s,o,g,r,a,m){i['GoogleAnalyticsObject']=r;i[r]=i[r]||function(){
+    (i[r].q=i[r].q||[]).push(arguments)},i[r].l=1*new Date();a=s.createElement(o),
+    m=s.getElementsByTagName(o)[0];a.async=1;a.src=g;m.parentNode.insertBefore(a,m)
+    })(window,document,'script','//www.google-analytics.com/analytics.js','ga');
+
+    ga('create', 'UA-65938411-1');
+    ga('send', 'pageview');
+</script>
+  <script type="text/javascript">
+    var disqus_shortname = 'songhuiming';
+    var disqus_identifier = '/pages/2026/12/06/amazon-ergo-mo-xing-jia-gou-jie-du/';
+    var disqus_url = '/pages/2026/12/06/amazon-ergo-mo-xing-jia-gou-jie-du/';
+    var disqus_title = 'Amazon Ergo 模型架构解读：GQA + Sliding/Global 混合注意力 + 256 专家 MoE';
+    (function() {
+      var dsq = document.createElement('script'); dsq.type = 'text/javascript'; dsq.async = true;
+      dsq.src = "//" + disqus_shortname + '.disqus.com/embed.js';
+      (document.getElementsByTagName('head')[0] || document.getElementsByTagName('body')[0]).appendChild(dsq);
+     })();
+  </script>
+</body>
+</html>
